@@ -11,7 +11,7 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <title>Nhà mình · Xem lại camera</title>
-<link rel="stylesheet" href="./viewer.css?v=pair5">
+<link rel="stylesheet" href="./viewer.css?v=pair6">
 <header><div class="row wrap">
   <div class="brand"><svg viewBox="0 0 36 36" width="34" height="34" fill="none"><path fill="#b39aff" d="M3 13Q3 10 6 8L15 2Q18 0 21 2L30 8Q33 10 33 13V28Q33 34 27 34H9Q3 34 3 28Z"/><circle fill="#1b1929" cx="18" cy="19" r="9"/><circle fill="#b39aff" cx="18" cy="19" r="4.7"/><circle fill="white" cx="21" cy="16" r="1.8"/></svg>Nhà mình</div>
   <nav class="mode-nav row" aria-label="Chế độ xem">
@@ -48,10 +48,10 @@
           <div id="liveSheet" class="gate" hidden>
             <span class="live-pill"><i></i>TRỰC TIẾP QUA REALME · 0 ĐỒNG</span>
             <h2>Xem trực tiếp Camera Sân trước</h2>
-            <p id="liveDesc">Phát trực tiếp H.264 / 3K có âm thanh qua điện thoại Realme ở nhà (tự ngắt khi đóng trang, không tốn pin).</p>
+            <p id="liveDesc">Ở nhà dùng <b>Wi-Fi nhà</b> (không cần cài thêm gì). Khi ra ngoài dùng <b>4G/5G</b> hãy bật công tắc app <b>Tailscale</b> trên iPhone trước khi bấm.</p>
             <div class="gate-actions row">
-              <button id="openTailscaleLive" class="border primary-pill big-btn">▶ Xem 4G/5G (Tailscale)</button>
-              <button id="openLanLive" class="border big-btn">▶ Xem Wi-Fi nhà</button>
+              <button id="openLanLive" class="border primary-pill big-btn">▶ Xem Wi-Fi nhà</button>
+              <button id="openTailscaleLive" class="border big-btn">▶ Xem 4G/5G (Tailscale)</button>
             </div>
             <form id="tsForm" class="paste-pair" hidden autocomplete="off">
               <input id="tsIpInput" type="text" inputmode="decimal" placeholder="IP Tailscale Realme (ví dụ 100.x.y.z)">
@@ -151,5 +151,5 @@
 
 <div id="toast" hidden role="status"></div>
 
-<script src="./app.js?v=pair5"></script>
+<script src="./app.js?v=pair6"></script>
 </html>
