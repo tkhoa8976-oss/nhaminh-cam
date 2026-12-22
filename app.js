@@ -79,6 +79,7 @@ function pickDay(item){
  $('day').textContent=dateStr(item.date)
  pop($('dayList'),[...days].reverse(),item.date,dateStr,x=>pickDay(data.find(c=>c.date===x)))
  start=day[0].at;end=Math.max(...day.map(c=>c.at+c.seconds));zoom=1
+ if(sourceMode==='paired'&&current===item&&$('error').hidden){renderList();layout(item.at+v.currentTime);return}
  choose(item,0,false)
 }
 
@@ -124,6 +125,8 @@ async function fetchDriveClipBlob(c){
  loadAbort=ctrl
  $('loading').hidden=false
  $('loading').textContent='Đang tải video từ Google Drive…'
+ let blob
+ if(sourceMode==='paired'){blob=await pairedVideo(c,ctrl.signal)}else{
  await ensureValidToken(false)
  const res=await fetch(`${DRIVE_API}/files/${encodeURIComponent(c.fileId)}?alt=media`,{
   headers:{Authorization:'Bearer '+accessToken},
@@ -132,7 +135,6 @@ async function fetchDriveClipBlob(c){
  if(res.status===401){accessToken='';throw Error('Phiên Google hết hạn, bấm Đăng nhập lại.')}
  if(!res.ok)throw Error('Không tải được video từ Drive (HTTP '+res.status+').')
  const total=Number(res.headers.get('content-length'))||c.size||0
- let blob
  if(res.body&&total>0){
   const reader=res.body.getReader(),parts=[]
   let got=0
@@ -146,6 +148,7 @@ async function fetchDriveClipBlob(c){
   blob=new Blob(parts,{type:'video/mp4'})
  }else{
   blob=await res.blob()
+ }
  }
  const url=URL.createObjectURL(blob)
  blobCache.set(c.fileId,{url,size:blob.size})
@@ -162,7 +165,7 @@ async function fetchDriveClipBlob(c){
 
 async function choose(c,t=0,play=!v.paused){
  if(!c)return
- const change=c!==current
+ const change=c!==current||!$('error').hidden
  if(change){
   v.pause();current=c
   $('error').hidden=true
@@ -176,13 +179,13 @@ async function choose(c,t=0,play=!v.paused){
   if(row){const y=row.getBoundingClientRect().top-list.getBoundingClientRect().top
    if(y<0||y+row.offsetHeight>list.clientHeight)list.scrollTop+=y-list.clientHeight/2+row.offsetHeight/2}
   try{
-   const srcUrl=sourceMode==='drive'?await fetchDriveClipBlob(c):c.url
+   const srcUrl=sourceMode==='drive'||sourceMode==='paired'?await fetchDriveClipBlob(c):c.url
    if(current!==c)return
    $('loading').hidden=true
    v.src=srcUrl;v.playbackRate=rate
    $('download').href=srcUrl;$('download').download=c.name
   }catch(e){
-   if(e.name==='AbortError')return
+   if(e.name==='AbortError'||current!==c)return
    $('loading').hidden=true
    $('error').hidden=false;$('error').textContent=e.message||'Lỗi tải video.'
    return
@@ -403,12 +406,12 @@ function openSetup(msg=''){
  $('setupBox').showModal()
 }
 
-$('gateLogin').onclick=()=>getClientId()?syncDrive(false):openSetup('Nhập Web Client ID từ Google Cloud để bắt đầu.')
+$('gateLogin').onclick=()=>deviceKey?syncPrivate():getClientId()?syncDrive(false):openSetup('Nhập Web Client ID từ Google Cloud để bắt đầu.')
 $('gateSetup').onclick=()=>openSetup()
 $('openSetupFromOpt').onclick=()=>{$('options').close();openSetup()}
 $('closeSetup').onclick=()=>$('setupBox').close()
-$('googleBtn').onclick=()=>accessToken?syncDrive(false):$('gateLogin').click()
-$('refreshList').onclick=()=>syncDrive(false)
+$('googleBtn').onclick=()=>deviceKey?syncPrivate():accessToken?syncDrive(false):$('gateLogin').click()
+$('refreshList').onclick=()=>deviceKey?syncPrivate():syncDrive(false)
 
 $('setupForm').onsubmit=async e=>{
  e.preventDefault()
@@ -448,3 +451,75 @@ $('installApp').onclick=async()=>{
  deferredInstall=null;$('installApp').hidden=true
 }
 
+
+const privateEndpoint='https://script.google.com/macros/s/AKfycbx3ZUhPINAINfy0mLhXWrnU5IijsT7fzUq-roFe63NBUt0Ltm_J6F40Ct3xO-ghmCWc/exec'
+const deviceStore='nhaminh.device.v1'
+const fromQR=/^#pair=([\w-]{43})$/.exec(location.hash)?.[1]
+if(location.hash.startsWith('#pair=')) history.replaceState(null,'',location.pathname)
+let deviceKey=fromQR||''
+try{deviceKey||=localStorage.getItem(deviceStore)||''}catch{}
+let syncing=false
+async function privateRead(body,signal){
+ const response=await fetch(privateEndpoint,{method:'POST',body:JSON.stringify({...body,key:deviceKey}),credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal})
+ if(!response.ok)throw Error('Chưa kết nối được. Hãy thử lại.')
+ const r=await response.json()
+ if(r.error)throw Error(({denied:'Mã ghép nối không đúng. Hãy quét lại mã QR.',large:'Clip trên 24 MB. Hãy dùng chế độ Google Drive.',missing:'Không tìm thấy clip trên Drive.'})[r.error]||'Drive đang bận. Hãy thử lại.')
+ return r
+}
+async function syncPrivate(silent=false){
+ if(syncing)return
+ syncing=true
+ if(!silent)$('gateDesc').textContent='Đang kiểm tra thiết bị và tải danh sách bản ghi…'
+ try{
+  const {files}=await privateRead({op:'list'},AbortSignal.timeout(60000))
+  if(!Array.isArray(files))throw Error('Không đọc được danh sách video.')
+  try{localStorage.setItem(deviceStore,deviceKey)}catch{toast('Trình duyệt không lưu được thiết bị.')}
+  $('forgetDevice').hidden=false
+  $('googleText').textContent='Làm mới'
+  $('googleBtn').classList.add('connected')
+  if(!files.length)throw Error('Đã kết nối. Chưa có clip Ranger 2, hãy thử lại sau.')
+  const items=files.map(([name,size])=>entry(name,'',Number(name.match(/-(\d+)s\.mp4$/)[1]),Date.UTC(+name.slice(8,12),+name.slice(12,14)-1,+name.slice(14,16)),name,size)).sort((a,b)=>a.name.localeCompare(b.name))
+  const sig=items.map(i=>i.name).join('|')
+  if(silent&&sig===lastSig)return
+  lastSig=sig
+  sourceMode='paired'
+  const i=items.findIndex(x=>x.name===current?.name)
+  if(i>=0 && current?.fileId===items[i].fileId && $('error').hidden){
+   items[i]=current
+   const position=v.currentTime
+   loadItems(items,i)
+   v.currentTime=position
+   paint(current.at+position)
+  }else loadItems(items,i)
+  $('model').textContent='Sân trước · Thiết bị đã ghép nối'
+ }catch(e){
+  const msg=e.name==='TypeError'?'Không kết nối được dịch vụ. Hãy kiểm tra mạng và thử lại.':e.message
+  if(!silent){$('gateDesc').textContent=msg;toast(msg)}
+ }finally{syncing=false}
+}
+async function pairedVideo(c,signal){
+ const r=await privateRead({op:'play',name:c.name},signal)
+ const raw=atob(r.video)
+ if(raw.length!==c.size)throw Error('Video tải chưa đủ. Hãy thử lại.')
+ const bytes=new Uint8Array(raw.length)
+ for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
+ return new Blob([bytes],{type:'video/mp4'})
+}
+function forgetDevice(){
+ try{localStorage.removeItem(deviceStore)}catch{}
+ location.replace(location.pathname)
+}
+$('forgetDevice').onclick=forgetDevice
+$('forgetDevice').hidden=!deviceKey
+if(!deviceKey){
+ const script=document.createElement('script')
+ script.src='https://accounts.google.com/gsi/client'
+ document.head.append(script)
+}else{
+ $('setupForm').hidden=true
+ $('setupBox').querySelector('.hint').textContent='Quên thiết bị để quay lại chế độ Google. Mã QR đã lưu ở nơi khác vẫn sử dụng được.'
+ $('gateLogin').textContent='Thử kết nối lại'
+ $('gateSetup').textContent='Cài đặt thiết bị'
+ syncPrivate()
+}
+setInterval(()=>{if(deviceKey&&sourceMode==='paired'&&v.paused&&!document.hidden)syncPrivate(true)},300000)
