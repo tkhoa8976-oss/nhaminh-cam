@@ -31,7 +31,7 @@ const marks=new Set(read('marks',[]))
 const blobCache=new Map() // fileId -> {url, size}
 const BEACON_NAME='Ranger2-20990101-000000-1s.mp4'
 let data=[],day=[],current=null,days=[],rate=1,listTab='hour',reverse=true,sourceMode='none',liveView=false,zoom=1,origin=0,width=1,start=0,end=1,drag=null,notice,flash,paintRaf=0
-let pendingSeek=null,prefetchingId=''
+let pendingSeek=null,prefetchingId='',seekDragging=false
 let accessToken='',tokenExpiresAt=0,tokenClient=null,loadAbort=null,folderIdCache='',lastSig=''
 let liveOrigin=read('liveOrigin',''),liveToken=read('liveToken',''),mergedHours=[]
 let liveQual='360p',liveFast=false,liveCtrl=null,liveChase=null,liveBlobUrl=null,liveUsingHls=false,hlsInst=null
@@ -289,7 +289,7 @@ function setLiveMode(on){
  $('liveBar').hidden=!on
  $('liveBadge').hidden=!on
  $('replayControls').hidden=on
- $('seek').hidden=on
+ $('seekWrap').hidden=on
  if(on){
   v.pause();v.hidden=true
   $('gate').hidden=true;$('loading').hidden=true;$('error').hidden=true
@@ -638,17 +638,24 @@ function layout(now){
  track.setAttribute('aria-valuemin',start);track.setAttribute('aria-valuemax',end)
 }
 
-function paint(now){
+function paint(now,fromUser=false){
  if(!current)return
+ if(!fromUser&&(seekDragging||drag))return
  if(now===undefined)now=current.at+(pendingSeek!==null&&v.readyState<1?pendingSeek:v.currentTime)
- if(!drag&&(now>origin+width+.01||now<origin))layout(now)
+ if(!drag&&!seekDragging&&(now>origin+width+.01||now<origin))layout(now)
  const p=clamp((now-origin)/width,0,1)
  $('needle').style.left=100*p+'%'
- $('clock').style.left='clamp(0px, calc('+p*100+'% - 36px), calc(100% - 72px))'
+ $('clock').style.left='clamp(0px, calc('+p*100+'% - 37px), calc(100% - 74px))'
  $('clock').textContent=hh(now)
  $('track').setAttribute('aria-valuenow',now);$('track').setAttribute('aria-valuetext',hh(now))
- $('seek').value=now-current.at
- $('seek').style.setProperty('--p',100*(now-current.at)/Math.max(1,current.seconds)+'%')
+ const rel=clamp(now-current.at,0,Math.max(1,current.seconds))
+ const pct=100*rel/Math.max(1,current.seconds)+'%'
+ if(!seekDragging||fromUser)$('seek').value=rel
+ $('seek').style.setProperty('--p',pct)
+ $('seekTip').style.setProperty('--p',pct)
+ $('seekTip').textContent=hh(now)
+ $('curTime').textContent=`${duration(rel)} · ${hh(now)}`
+ $('totTime').textContent=duration(current.seconds)
 }
 function schedulePaint(now){if(paintRaf)return;paintRaf=requestAnimationFrame(()=>{paintRaf=0;paint(now)})}
 
@@ -671,11 +678,63 @@ function resize(z){if(!current)return;zoom=z;layout(current.at+v.currentTime);pa
 
 $('more').onclick=()=>resize(zoom*2);$('less').onclick=()=>resize(Math.max(1,zoom/2));$('span').onclick=()=>resize(1)
 const track=$('track')
-function scrub(e){if(!day.length)return;const box=track.getBoundingClientRect();jump(origin+width*clamp((e.clientX-box.left)/box.width,0,1),false)}
-track.onpointerdown=e=>{if(!day.length)return;drag={playing:!v.paused};track.setPointerCapture(e.pointerId);scrub(e)}
-track.onpointermove=e=>{if(drag)scrub(e)}
-track.onlostpointercapture=()=>{if(!drag)return;const resume=drag.playing;drag=null;resize(zoom);if(resume)run()}
-$('seek').oninput=()=>{if(!current)return;pendingSeek=null;v.currentTime=+$('seek').value;schedulePaint()}
+function trackNowFromEvent(e){
+ const box=track.getBoundingClientRect()
+ return origin+width*clamp((e.clientX-box.left)/box.width,0,1)
+}
+track.onpointerdown=e=>{
+ if(!activeTimeline().length)return
+ e.preventDefault()
+ const now=trackNowFromEvent(e)
+ drag={playing:!v.paused,targetNow:now}
+ v.pause()
+ try{track.setPointerCapture(e.pointerId)}catch{}
+ paint(now,true)
+}
+track.onpointermove=e=>{
+ if(!drag)return
+ drag.targetNow=trackNowFromEvent(e)
+ paint(drag.targetNow,true)
+}
+function finishTrackDrag(){
+ if(!drag)return
+ const {playing,targetNow}=drag
+ drag=null
+ jump(targetNow,playing)
+}
+track.onpointerup=finishTrackDrag
+track.onpointercancel=finishTrackDrag
+track.onlostpointercapture=finishTrackDrag
+
+const seekEl=$('seek')
+function beginSeekDrag(){
+ if(!current)return
+ seekDragging=true
+ $('seekTip').hidden=false
+}
+function commitSeekDrag(){
+ if(!current)return
+ const val=clamp(+seekEl.value,0,current.seconds)
+ seekDragging=false
+ $('seekTip').hidden=true
+ pendingSeek=null
+ if(v.readyState>=1)v.currentTime=val
+ else pendingSeek=val
+ paint(current.at+val,true)
+}
+seekEl.addEventListener('pointerdown',beginSeekDrag)
+seekEl.addEventListener('touchstart',beginSeekDrag,{passive:true})
+seekEl.oninput=()=>{
+ if(!current)return
+ seekDragging=true
+ $('seekTip').hidden=false
+ const val=clamp(+seekEl.value,0,current.seconds)
+ paint(current.at+val,true)
+}
+seekEl.onchange=commitSeekDrag
+seekEl.addEventListener('pointerup',()=>{if(seekDragging)commitSeekDrag()})
+seekEl.addEventListener('pointercancel',()=>{if(seekDragging)commitSeekDrag()})
+seekEl.addEventListener('touchend',()=>{if(seekDragging)commitSeekDrag()})
 $('play').onclick=()=>{if(!current)return;v.paused?run():v.pause()}
 v.onclick=()=>{if(!current)return;$('play').click();icon($('feedback'),v.paused?'pause':'play');$('feedback').hidden=false;clearTimeout(flash);flash=setTimeout(()=>$('feedback').hidden=true,450)}
 v.ondblclick=()=>$('full').click()
