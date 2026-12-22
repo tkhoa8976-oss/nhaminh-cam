@@ -178,3 +178,12 @@ header>.row{height:60px}.heading{margin:16px 0}.controls{min-height:62px}#seek{t
 #setupBox .cam-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 #setupMsg{min-height:18px;font-size:13px;color:#ff9494;margin-top:10px}
 #googleBtn.connected:after{content:"";height:7px;width:7px;border-radius:50%;background:#62dcb1}
+.live-pill{display:inline-flex;align-items:center;gap:7px;background:#241920;border:1px solid #ff5d5d66;color:#ffb4b4;padding:5px 12px;border-radius:99px;font-size:12px;font-weight:700;letter-spacing:.4px}
+.live-pill i{width:8px;height:8px;border-radius:50%;background:#ff4d4d;box-shadow:0 0 8px #ff4d4d}
+.gate-actions{gap:10px;flex-wrap:wrap;justify-content:center;margin-top:4px}
+.gate-links{gap:16px;flex-wrap:wrap;justify-content:center}
+.sub-note{font-size:12px!important;opacity:.78}
+.paste-pair{display:flex;gap:8px;width:min(380px,96%);margin-top:4px}
+.paste-pair input{flex:1;min-width:0;height:38px;padding:0 12px;border-radius:9px;border:1px solid #353740;background:#121319;color:var(--fg);font:inherit;font-size:13px}
+#options .cam-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+@media(max-width:600px){#googleText{display:none}#googleBtn{padding:0 10px}}

@@ -11,14 +11,16 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <title>Nhà mình · Xem lại camera</title>
-<link rel="stylesheet" href="./viewer.css">
+<link rel="stylesheet" href="./viewer.css?v=pair2">
 <header><div class="row wrap">
   <div class="brand"><svg viewBox="0 0 36 36" width="34" height="34" fill="none"><path fill="#b39aff" d="M3 13Q3 10 6 8L15 2Q18 0 21 2L30 8Q33 10 33 13V28Q33 34 27 34H9Q3 34 3 28Z"/><circle fill="#1b1929" cx="18" cy="19" r="9"/><circle fill="#b39aff" cx="18" cy="19" r="4.7"/><circle fill="white" cx="21" cy="16" r="1.8"/></svg>Nhà mình</div>
-  <span class="section"><i data-i="history"></i>Xem lại Drive</span>
+  <nav class="mode-nav row" aria-label="Chế độ xem">
+    <button id="tabLive" class="mode-btn"><i class="live-dot"></i>Trực tiếp</button>
+    <button id="tabReplay" class="mode-btn active"><i data-i="history"></i>Xem các bản ghi</button>
+  </nav>
   <div class="tools row">
     <button id="installApp" class="border primary-pill" hidden><i data-i="download"></i><span>Cài App</span></button>
-    <button id="googleBtn" class="border"><svg width="19" height="17" viewBox="0 0 36 32" aria-hidden="true"><path fill="#41bf83" d="M12 0h12L6 31 0 21z"/><path fill="#ffca37" d="M12 0h12l12 21H24z"/><path fill="#5795fa" d="M12 21h24l-6 10H6z"/></svg><span id="googleText">Đăng nhập Google</span></button>
-    <button id="load" class="border"><i data-i="folder"></i><span>Mở tệp</span></button>
+    <button id="googleBtn" class="border"><svg width="19" height="17" viewBox="0 0 36 32" aria-hidden="true"><path fill="#41bf83" d="M12 0h12L6 31 0 21z"/><path fill="#ffca37" d="M12 0h12l12 21H24z"/><path fill="#5795fa" d="M12 21h24l-6 10H6z"/></svg><span id="googleText">Quét QR</span></button>
     <input id="upload" type="file" accept="video/*,.mp4,.webm,.mov" multiple hidden>
     <button class="icon" data-i="settings" title="Cài đặt" id="gear"></button>
   </div>
@@ -26,7 +28,10 @@
 
 <main class="wrap">
   <div class="row heading">
-    <div><div class="row title"><h1 id="camera">Camera nhà mình</h1><span id="tag">Chưa đăng nhập</span></div><div id="model">Google Drive · Ranger 2 - Camera</div></div>
+    <div>
+      <div class="row title"><h1 id="camera">Sân trước</h1><span id="tag">Chưa ghép nối</span></div>
+      <div id="model">Google Drive · Bản ghi 5 phút · tự dọn sau 20 ngày</div>
+    </div>
     <div class="row days">
       <button class="icon" id="prevDay" data-i="left" title="Ngày có video trước"></button>
       <button id="calendar"><i data-i="calendar"></i><span id="day">--/--/----</span><i data-i="down"></i></button>
@@ -40,18 +45,35 @@
       <section id="player">
         <div class="screen">
           <video id="v" playsinline preload="metadata" aria-label="Video đang chọn"></video>
+          <div id="liveSheet" class="gate" hidden>
+            <span class="live-pill"><i></i>XEM TRỰC TIẾP</span>
+            <h2>Mở Imou Life xem trực tiếp</h2>
+            <p>Trên 4G/5G từ xa, xem trực tiếp (kèm xoay camera và đàm thoại) dùng ứng dụng <b>Imou Life</b> chính chủ hoàn toàn miễn phí. Còn toàn bộ bản ghi 24/24 nằm ngay ở tab <b>Xem các bản ghi</b>.</p>
+            <div class="gate-actions row">
+              <button id="openImouApp" class="border primary-pill big-btn">Mở Imou Life ngay</button>
+              <button id="backToReplay" class="border big-btn">Quay lại bản ghi</button>
+            </div>
+            <p class="sub-note">Khi ở mạng Wi-Fi nhà trên máy tính, xem trực tiếp ngay trên web tại <code>http://127.0.0.1:8766/</code>.</p>
+          </div>
           <div id="gate" class="gate">
             <svg viewBox="0 0 36 36" width="54" height="54" fill="none"><path fill="#b39aff" d="M3 13Q3 10 6 8L15 2Q18 0 21 2L30 8Q33 10 33 13V28Q33 34 27 34H9Q3 34 3 28Z"/><circle fill="#1b1929" cx="18" cy="19" r="9"/><circle fill="#b39aff" cx="18" cy="19" r="4.7"/><circle fill="white" cx="21" cy="16" r="1.8"/></svg>
-            <h2 id="gateTitle">Xem lại camera nhà mình</h2>
-            <p id="gateDesc">Quét mã QR riêng bằng camera điện thoại một lần để ghép nối. Lần sau, mở lại trang này trong cùng trình duyệt.</p>
+            <h2 id="gateTitle">Xem lại camera Sân trước</h2>
+            <p id="gateDesc">Quét mã QR riêng <b>1 lần duy nhất</b> bằng camera điện thoại. Từ lần sau mở lại App là vào xem thẳng, không cần mật khẩu hay đăng nhập Google.</p>
             <button id="gateLogin" class="border primary-pill big-btn">Dùng Google thay cho QR</button>
-            <button id="gateSetup" class="link-btn">Chọn thư mục Drive</button>
+            <div class="gate-links row">
+              <button id="gatePasteBtn" class="link-btn">Dán liên kết QR (cho iPhone App)</button>
+              <button id="gateSetup" class="link-btn">Cài đặt thiết bị</button>
+            </div>
+            <form id="pastePairForm" class="paste-pair" hidden autocomplete="off">
+              <input id="pastePairInput" type="password" autocomplete="off" placeholder="Dán liên kết hoặc mã QR ghép nối">
+              <button type="submit" class="border primary-pill">Ghép nối</button>
+            </form>
           </div>
           <div id="loading" hidden>Đang tải bản ghi…</div>
           <div id="error" hidden>Trình duyệt không phát được tệp này. Hãy thử MP4 H.264 hoặc bấm tải xuống.</div>
           <span id="feedback" hidden></span>
         </div>
-        <div class="controls row">
+        <div id="replayControls" class="controls row">
           <div class="row">
             <button class="icon" id="sound" title="Bật âm thanh" data-i="mute"></button>
             <div class="relative"><button id="speed" title="Tốc độ phát">1×</button><div id="rates" hidden class="pop"></div></div>
@@ -86,23 +108,24 @@
     </div>
 
     <aside>
-      <div class="row panel"><h2>Bản ghi</h2><span id="count">0</span><button id="refreshList" class="icon" data-i="refresh" title="Làm mới danh sách Google Drive"></button><button id="sort" class="icon" data-i="sort" title="Mới nhất trước"></button></div>
+      <div class="row panel"><h2>Bản ghi</h2><span id="count">0</span><button id="refreshList" class="icon" data-i="refresh" title="Làm mới danh sách bản ghi"></button><button id="sort" class="icon" data-i="sort" title="Mới nhất trước"></button></div>
       <div class="tabs row"><button id="all" class="active">Tất cả</button><button id="saved"><i data-i="mark"></i>Đã lưu</button></div>
-      <div id="list"><p>Quét QR riêng hoặc kết nối Google Drive để xem bản ghi.</p></div>
+      <div id="list"><p>Quét mã QR riêng một lần để xem các bản ghi từ Google Drive.</p></div>
     </aside>
   </div>
-  <p id="info">Ứng dụng chạy trực tiếp trên trình duyệt, không lưu mật khẩu hay video trên máy chủ trung gian.</p>
+  <p id="info">Video riêng tư từ Google Drive · Không lưu mật khẩu hay video trên GitHub.</p>
 </main>
 
 <dialog id="setupBox">
-  <div class="row"><h2>Kết nối Google Drive</h2><button class="icon" id="closeSetup" data-i="close" title="Đóng"></button></div>
-  <p class="hint">Trang đọc video do ứng dụng tạo trong Drive. Video không được lưu trên GitHub.</p>
+  <div class="row"><h2>Thiết bị &amp; Google Drive</h2><button class="icon" id="closeSetup" data-i="close" title="Đóng"></button></div>
+  <p class="hint">Thiết bị đã ghép bằng mã QR không cần đăng nhập Google. Bạn có thể làm mới, ghép lại trên iPhone App hoặc quên thiết bị này.</p>
   <form id="setupForm">
-
     <label class="field"><span>Tên thư mục trên Google Drive</span><input id="folderInput" type="text" value="Ranger 2 - Camera" required></label>
     <div class="cam-actions"><button type="submit" class="border primary-pill">Lưu &amp; Đăng nhập Google</button><button type="button" id="signOutBtn" class="border" hidden>Đăng xuất Google</button></div>
   </form>
-  <button type="button" id="forgetDevice" class="border" hidden>Quên thiết bị này</button>
+  <div class="cam-actions">
+    <button type="button" id="forgetDevice" class="border" hidden>Quên thiết bị này</button>
+  </div>
   <p id="setupMsg" role="status"></p>
 </dialog>
 
@@ -111,10 +134,13 @@
   <label><input type="checkbox" id="auto"> Tự phát bản ghi tiếp theo</label>
   <label><input type="checkbox" id="loop"> Lặp lại bản ghi hiện tại</label>
   <p>Phím cách để phát/dừng. Dùng ← và → để tua 10 giây, F để toàn màn hình.</p>
-  <button id="openSetupFromOpt" class="border">Thiết bị và Google Drive</button>
+  <div class="cam-actions">
+    <button id="load" class="border"><i data-i="folder"></i>Mở video trên máy</button>
+    <button id="openSetupFromOpt" class="border">Thiết bị &amp; Google Drive</button>
+  </div>
 </dialog>
 
 <div id="toast" hidden role="status"></div>
 
-<script src="./app.js?v=pair1"></script>
+<script src="./app.js?v=pair2"></script>
 </html>

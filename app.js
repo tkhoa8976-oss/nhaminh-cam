@@ -29,7 +29,8 @@ const write=(key,val)=>{try{localStorage.setItem('nhaminh.gh.'+key,JSON.stringif
 
 const marks=new Set(read('marks',[]))
 const blobCache=new Map() // fileId -> {url, size}
-let data=[],day=[],current=null,days=[],rate=1,onlySaved=false,reverse=true,sourceMode='none',zoom=1,origin=0,width=1,start=0,end=1,drag=null,notice,flash,paintRaf=0
+let data=[],day=[],current=null,days=[],rate=1,onlySaved=false,reverse=true,sourceMode='none',liveView=false,zoom=1,origin=0,width=1,start=0,end=1,drag=null,notice,flash,paintRaf=0
+let pendingSeek=null,prefetchingId=''
 let accessToken='',tokenExpiresAt=0,tokenClient=null,loadAbort=null,folderIdCache='',lastSig=''
 
 const DRIVE_API='https://www.googleapis.com/drive/v3'
@@ -56,6 +57,35 @@ function pop(container,values,active,display,act){
  }
 }
 
+function showLiveSheet(on){
+ liveView=on
+ $('tabLive').classList.toggle('active',on)
+ $('tabReplay').classList.toggle('active',!on)
+ $('liveSheet').hidden=!on
+ if(on){
+  v.pause()
+  $('gate').hidden=true
+  $('loading').hidden=true
+ }else if(!current&&!data.length){
+  $('gate').hidden=false
+ }
+}
+
+$('tabLive').onclick=()=>showLiveSheet(true)
+$('tabReplay').onclick=()=>{showLiveSheet(false);if(deviceKey)syncPrivate();else if(accessToken)syncDrive(false)}
+$('backToReplay').onclick=()=>showLiveSheet(false)
+$('openImouApp').onclick=()=>{
+ const ua=navigator.userAgent||''
+ if(/Android/i.test(ua)){
+  location.href='intent://open#Intent;package=com.mm.android.smartlifeiot;S.browser_fallback_url=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dcom.mm.android.smartlifeiot;end'
+ }else if(/iPhone|iPad|iPod/i.test(ua)){
+  location.href='imoulife://'
+  setTimeout(()=>toast('Nếu chưa tự mở, hãy mở ứng dụng Imou Life trên màn hình chính.'),1200)
+ }else{
+  toast('Trên máy tính ở nhà, mở http://127.0.0.1:8766/ để xem trực tiếp H.264 mượt.')
+ }
+}
+
 function loadItems(items,index){
  if(!items.length){
   data=[];day=[];current=null;days=[]
@@ -67,8 +97,8 @@ function loadItems(items,index){
  days=[...new Set(data.map(x=>x.date))]
  onlySaved=false
  $('gate').hidden=true
- $('camera').textContent=sourceMode==='local'?'Video trên máy':'Camera nhà mình'
- $('model').textContent=sourceMode==='local'?'Phát cục bộ · '+items.length+' tệp':'Google Drive · '+(read('folder','Ranger 2 - Camera'))
+ $('camera').textContent=sourceMode==='local'?'Video trên máy':'Sân trước'
+ $('model').textContent=sourceMode==='local'?'Phát cục bộ · '+items.length+' tệp':sourceMode==='paired'?'Google Drive · Đã ghép QR · tự dọn 20 ngày':'Google Drive · '+(read('folder','Ranger 2 - Camera'))
  pickDay(data.at(index))
 }
 
@@ -96,7 +126,7 @@ function renderList(){
   const mb=c.size?` · ${(c.size/1e6).toFixed(1)} MB`:''
   row.innerHTML='<button class="clip"><span class="thumb">'+svg('play')+'<em>'+duration(c.seconds)+'</em></span><span><strong>'+hh(c.at)+'</strong><small>'+(chosen?'Đang chọn':'đến '+hh(c.at+c.seconds)+mb)+'</small></span></button><button class="icon star"></button>'
   const [clip,star]=row.querySelectorAll('button')
-  clip.title=c.name;clip.onclick=()=>choose(c,0,true)
+  clip.title=c.name;clip.onclick=()=>{if(liveView)showLiveSheet(false);choose(c,0,true)}
   const marked=marks.has(c.id)
   star.classList.toggle('on',marked);icon(star,'mark',marked?'Bỏ lưu':'Đánh dấu')
   star.setAttribute('aria-pressed',marked)
@@ -118,56 +148,78 @@ function state(){
 }
 function run(){v.play().catch(e=>{if(e.name!=='AbortError')state()})}
 
-async function fetchDriveClipBlob(c){
- if(blobCache.has(c.fileId))return blobCache.get(c.fileId).url
- if(loadAbort)loadAbort.abort()
- const ctrl=new AbortController()
- loadAbort=ctrl
- $('loading').hidden=false
- $('loading').textContent='Đang tải video từ Google Drive…'
- let blob
- if(sourceMode==='paired'){blob=await pairedVideo(c,ctrl.signal)}else{
- await ensureValidToken(false)
- const res=await fetch(`${DRIVE_API}/files/${encodeURIComponent(c.fileId)}?alt=media`,{
-  headers:{Authorization:'Bearer '+accessToken},
-  signal:ctrl.signal
- })
- if(res.status===401){accessToken='';throw Error('Phiên Google hết hạn, bấm Đăng nhập lại.')}
- if(!res.ok)throw Error('Không tải được video từ Drive (HTTP '+res.status+').')
- const total=Number(res.headers.get('content-length'))||c.size||0
- if(res.body&&total>0){
-  const reader=res.body.getReader(),parts=[]
-  let got=0
-  while(true){
-   const {done,value}=await reader.read()
-   if(done)break
-   parts.push(value);got+=value.length
-   const pct=Math.min(99,Math.round(got*100/total))
-   $('loading').textContent=`Đang tải video (${pct}%)…`
-  }
-  blob=new Blob(parts,{type:'video/mp4'})
- }else{
-  blob=await res.blob()
- }
- }
+function putBlobCache(fileId,blob){
  const url=URL.createObjectURL(blob)
- blobCache.set(c.fileId,{url,size:blob.size})
- // Keep at most 4 recent clips in RAM for smooth mobile memory usage
+ blobCache.set(fileId,{url,size:blob.size})
  if(blobCache.size>4){
-  const oldestKey=blobCache.keys().next().value
-  if(oldestKey!==c.fileId){
-   URL.revokeObjectURL(blobCache.get(oldestKey).url)
-   blobCache.delete(oldestKey)
+  for(const key of blobCache.keys()){
+   if(key!==fileId&&key!==current?.fileId){
+    URL.revokeObjectURL(blobCache.get(key).url)
+    blobCache.delete(key)
+    if(blobCache.size<=4)break
+   }
   }
  }
  return url
 }
 
+async function fetchDriveClipBlob(c,silentPrefetch=false){
+ if(blobCache.has(c.fileId))return blobCache.get(c.fileId).url
+ let ctrl=null
+ if(!silentPrefetch){
+  if(loadAbort)loadAbort.abort()
+  ctrl=new AbortController()
+  loadAbort=ctrl
+  $('loading').hidden=false
+  $('loading').textContent='Đang tải video từ Google Drive…'
+ }
+ let blob
+ if(sourceMode==='paired'){
+  blob=await pairedVideo(c,ctrl?.signal)
+ }else{
+  await ensureValidToken(!silentPrefetch)
+  const res=await fetch(`${DRIVE_API}/files/${encodeURIComponent(c.fileId)}?alt=media`,{
+   headers:{Authorization:'Bearer '+accessToken},
+   signal:ctrl?.signal
+  })
+  if(res.status===401){accessToken='';throw Error('Phiên Google hết hạn, bấm Đăng nhập lại.')}
+  if(!res.ok)throw Error('Không tải được video từ Drive (HTTP '+res.status+').')
+  const total=Number(res.headers.get('content-length'))||c.size||0
+  if(res.body&&total>0&&!silentPrefetch){
+   const reader=res.body.getReader(),parts=[]
+   let got=0
+   while(true){
+    const {done,value}=await reader.read()
+    if(done)break
+    parts.push(value);got+=value.length
+    const pct=Math.min(99,Math.round(got*100/total))
+    $('loading').textContent=`Đang tải video (${pct}%)…`
+   }
+   blob=new Blob(parts,{type:'video/mp4'})
+  }else{
+   blob=await res.blob()
+  }
+ }
+ return putBlobCache(c.fileId,blob)
+}
+
+function maybePrefetchNext(){
+ if(!current||!$('auto').checked||navigator.connection?.saveData)return
+ if(!Number.isFinite(v.duration)||v.duration<=0||v.currentTime/v.duration<0.7)return
+ const next=day[day.indexOf(current)+1]
+ if(!next||!next.fileId||blobCache.has(next.fileId)||prefetchingId===next.fileId)return
+ if(sourceMode!=='paired'&&sourceMode!=='drive')return
+ prefetchingId=next.fileId
+ fetchDriveClipBlob(next,true).catch(()=>{}).finally(()=>{if(prefetchingId===next.fileId)prefetchingId=''})
+}
+
 async function choose(c,t=0,play=!v.paused){
  if(!c)return
+ if(liveView)showLiveSheet(false)
  const change=c!==current||!$('error').hidden
+ const targetSec=clamp(t,0,c.seconds)
  if(change){
-  v.pause();current=c
+  v.pause();current=c;pendingSeek=targetSec
   $('error').hidden=true
   $('tag').hidden=!c.name.startsWith('DEMO-')
   if(c.name.startsWith('DEMO-'))$('tag').textContent='Bản mẫu'
@@ -179,7 +231,7 @@ async function choose(c,t=0,play=!v.paused){
   if(row){const y=row.getBoundingClientRect().top-list.getBoundingClientRect().top
    if(y<0||y+row.offsetHeight>list.clientHeight)list.scrollTop+=y-list.clientHeight/2+row.offsetHeight/2}
   try{
-   const srcUrl=sourceMode==='drive'||sourceMode==='paired'?await fetchDriveClipBlob(c):c.url
+   const srcUrl=sourceMode==='drive'||sourceMode==='paired'?await fetchDriveClipBlob(c,false):c.url
    if(current!==c)return
    $('loading').hidden=true
    v.src=srcUrl;v.playbackRate=rate
@@ -190,11 +242,13 @@ async function choose(c,t=0,play=!v.paused){
    $('error').hidden=false;$('error').textContent=e.message||'Lỗi tải video.'
    return
   }
+ }else{
+  pendingSeek=null
+  v.currentTime=targetSec
  }
- v.currentTime=clamp(t,0,c.seconds)
  if(play)run();else v.pause()
- if(!drag)layout(c.at+t)
- paint(c.at+t)
+ if(!drag)layout(c.at+targetSec)
+ paint(c.at+targetSec)
 }
 
 function layout(now){
@@ -224,7 +278,7 @@ function layout(now){
 
 function paint(now){
  if(!current)return
- if(now===undefined)now=current.at+v.currentTime
+ if(now===undefined)now=current.at+(pendingSeek!==null&&v.readyState<1?pendingSeek:v.currentTime)
  if(!drag&&(now>origin+width+.01||now<origin))layout(now)
  const p=clamp((now-origin)/width,0,1)
  $('needle').style.left=100*p+'%'
@@ -243,7 +297,7 @@ function jump(now,play){
 }
 function skip(delta){
  if(!current)return
- let idx=day.indexOf(current),t=v.currentTime+delta
+ let idx=day.indexOf(current),t=(pendingSeek!==null&&v.readyState<1?pendingSeek:v.currentTime)+delta
  while(t<0&&idx>0)t+=day[--idx].seconds
  while(t>=day[idx].seconds&&idx<day.length-1)t-=day[idx++].seconds
  choose(day[idx],clamp(t,0,day[idx].seconds))
@@ -256,11 +310,12 @@ function scrub(e){if(!day.length)return;const box=track.getBoundingClientRect();
 track.onpointerdown=e=>{if(!day.length)return;drag={playing:!v.paused};track.setPointerCapture(e.pointerId);scrub(e)}
 track.onpointermove=e=>{if(drag)scrub(e)}
 track.onlostpointercapture=()=>{if(!drag)return;const resume=drag.playing;drag=null;resize(zoom);if(resume)run()}
-$('seek').oninput=()=>{if(!current)return;v.currentTime=+$('seek').value;schedulePaint()}
+$('seek').oninput=()=>{if(!current)return;pendingSeek=null;v.currentTime=+$('seek').value;schedulePaint()}
 $('play').onclick=()=>{if(!current)return;v.paused?run():v.pause()}
 v.onclick=()=>{if(!current)return;$('play').click();icon($('feedback'),v.paused?'pause':'play');$('feedback').hidden=false;clearTimeout(flash);flash=setTimeout(()=>$('feedback').hidden=true,450)}
 v.ondblclick=()=>$('full').click()
-v.onplay=v.onpause=state;v.ontimeupdate=()=>schedulePaint()
+v.onplay=v.onpause=state
+v.ontimeupdate=()=>{schedulePaint();maybePrefetchNext()}
 v.onerror=()=>{if(current)$('error').hidden=false}
 v.onended=()=>{
  if(!current)return
@@ -270,9 +325,19 @@ v.onended=()=>{
  else state()
 }
 v.addEventListener('loadedmetadata',()=>{
- if(!current||!Number.isFinite(v.duration)||v.duration<=0||Math.abs(v.duration-current.seconds)<.5)return
- current.seconds=v.duration;$('seek').max=v.duration
- end=Math.max(...day.map(c=>c.at+c.seconds));renderList();resize(zoom)
+ if(!current)return
+ if(Number.isFinite(v.duration)&&v.duration>0){
+  if(Math.abs(v.duration-current.seconds)>=.5){
+   current.seconds=v.duration;$('seek').max=v.duration
+   end=Math.max(...day.map(c=>c.at+c.seconds));renderList();resize(zoom)
+  }
+  if(pendingSeek!==null){
+   const s=clamp(pendingSeek,0,v.duration)
+   pendingSeek=null
+   if(s>0.05)v.currentTime=s
+   paint(current.at+s)
+  }
+ }
 })
 v.muted=true
 $('sound').onclick=()=>{v.muted=!v.muted;icon($('sound'),v.muted?'mute':'volume',v.muted?'Bật âm thanh':'Tắt âm thanh')}
@@ -298,8 +363,8 @@ document.onkeydown=e=>{
 }
 window.onresize=()=>resize(zoom)
 
-// Local file open fallback
-$('load').onclick=()=>$('upload').click()
+// Local file open inside Settings
+$('load').onclick=()=>{$('options').close();$('upload').click()}
 $('upload').onchange=async e=>{
  const files=Array.from(e.target.files),items=[]
  for(const f of files){const url=URL.createObjectURL(f);items.push(entry(f.name,url,300,f.lastModified,'',f.size))}
@@ -307,7 +372,7 @@ $('upload').onchange=async e=>{
  if(items.length){sourceMode='local';loadItems(items,-1)}
 }
 
-// ===== Google Drive Direct OAuth (Browser GIS, Zero Backend) =====
+// ===== Google Drive Direct OAuth Fallback (Browser GIS) =====
 function getClientId(){return '25238947158-bogrgnbvkvjeo9rv5c1oguc5h2o1esgl.apps.googleusercontent.com'}
 
 function ensureTokenClient(){
@@ -324,7 +389,7 @@ function requestGoogleToken(promptMode=''){
  return new Promise((resolve,reject)=>{
   let tc
   try{tc=ensureTokenClient()}catch(e){return reject(e)}
-  if(!tc){openSetup('Nhập Google OAuth Web Client ID một lần để kết nối Google Drive.');return reject(Error('Chưa có Client ID'))}
+  if(!tc){openSetup('Chưa có Google Client ID.');return reject(Error('Chưa có Client ID'))}
   tc.callback=resp=>{
    if(resp.error)return reject(Error('Đăng nhập Google thất bại: '+resp.error))
    accessToken=resp.access_token
@@ -340,7 +405,6 @@ function requestGoogleToken(promptMode=''){
 
 async function ensureValidToken(interactive=true){
  if(accessToken&&Date.now()<tokenExpiresAt)return accessToken
-
  return requestGoogleToken(interactive?'select_account':'')
 }
 
@@ -399,23 +463,23 @@ async function syncDrive(silent=false){
 }
 
 function openSetup(msg=''){
-
  $('folderInput').value=read('folder','Ranger 2 - Camera')
  $('signOutBtn').hidden=!accessToken
+ $('forgetDevice').hidden=!deviceKey
  $('setupMsg').textContent=msg
  $('setupBox').showModal()
 }
 
-$('gateLogin').onclick=()=>deviceKey?syncPrivate():getClientId()?syncDrive(false):openSetup('Nhập Web Client ID từ Google Cloud để bắt đầu.')
+$('gateLogin').onclick=()=>deviceKey?syncPrivate():syncDrive(false)
 $('gateSetup').onclick=()=>openSetup()
+$('gatePasteBtn').onclick=()=>{$('pastePairForm').hidden=!$('pastePairForm').hidden;if(!$('pastePairForm').hidden)$('pastePairInput').focus()}
 $('openSetupFromOpt').onclick=()=>{$('options').close();openSetup()}
 $('closeSetup').onclick=()=>$('setupBox').close()
-$('googleBtn').onclick=()=>deviceKey?syncPrivate():accessToken?syncDrive(false):$('gateLogin').click()
+$('googleBtn').onclick=()=>deviceKey?openSetup():accessToken?syncDrive(false):$('gateLogin').click()
 $('refreshList').onclick=()=>deviceKey?syncPrivate():syncDrive(false)
 
 $('setupForm').onsubmit=async e=>{
  e.preventDefault()
-
  const folder=$('folderInput').value.trim()||'Ranger 2 - Camera'
  write('folder',folder)
  tokenClient=null;folderIdCache='';accessToken=''
@@ -429,14 +493,13 @@ $('signOutBtn').onclick=()=>{
  for(const b of blobCache.values())URL.revokeObjectURL(b.url)
  blobCache.clear()
  $('googleBtn').classList.remove('connected')
- $('googleText').textContent='Đăng nhập Google'
+ $('googleText').textContent='Quét QR'
  $('gate').hidden=false
  $('setupBox').close()
  location.reload()
 }
 
-// Auto refresh Drive every 60s when signed in & paused
-setInterval(()=>{if(accessToken&&sourceMode==='drive'&&v.paused)syncDrive(true)},60000)
+setInterval(()=>{if(accessToken&&sourceMode==='drive'&&v.paused&&!document.hidden)syncDrive(true)},60000)
 
 // PWA Service Worker & Install button
 if('serviceWorker' in navigator&&location.protocol.startsWith('http')){
@@ -451,14 +514,20 @@ $('installApp').onclick=async()=>{
  deferredInstall=null;$('installApp').hidden=true
 }
 
-
+// ===== Private QR Pairing Mode (Apps Script read-only, Zero Login) =====
 const privateEndpoint='https://script.google.com/macros/s/AKfycbx3ZUhPINAINfy0mLhXWrnU5IijsT7fzUq-roFe63NBUt0Ltm_J6F40Ct3xO-ghmCWc/exec'
 const deviceStore='nhaminh.device.v1'
-const fromQR=/^#pair=([\w-]{43})$/.exec(location.hash)?.[1]
+function extractPairKey(str){
+ const s=String(str||'').trim()
+ const m=/(?:^|#pair=)([\w-]{43})$/.exec(s)
+ return m?m[1]:''
+}
+const fromQR=extractPairKey(location.hash)
 if(location.hash.startsWith('#pair=')) history.replaceState(null,'',location.pathname)
 let deviceKey=fromQR||''
 try{deviceKey||=localStorage.getItem(deviceStore)||''}catch{}
 let syncing=false
+
 async function privateRead(body,signal){
  const response=await fetch(privateEndpoint,{method:'POST',body:JSON.stringify({...body,key:deviceKey}),credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal})
  if(!response.ok)throw Error('Chưa kết nối được. Hãy thử lại.')
@@ -466,6 +535,27 @@ async function privateRead(body,signal){
  if(r.error)throw Error(({denied:'Mã ghép nối không đúng. Hãy quét lại mã QR.',large:'Clip trên 24 MB. Hãy dùng chế độ Google Drive.',missing:'Không tìm thấy clip trên Drive.'})[r.error]||'Drive đang bận. Hãy thử lại.')
  return r
 }
+
+async function decodeBase64Mp4(b64,expectedSize){
+ if(typeof Uint8Array.fromBase64==='function'){
+  const bytes=Uint8Array.fromBase64(b64)
+  if(bytes.length!==expectedSize)throw Error('Video tải chưa đủ. Hãy thử lại.')
+  return new Blob([bytes],{type:'video/mp4'})
+ }
+ try{
+  const res=await fetch('data:video/mp4;base64,'+b64)
+  const blob=await res.blob()
+  if(blob.size!==expectedSize)throw Error('Video tải chưa đủ. Hãy thử lại.')
+  return blob
+ }catch{
+  const raw=atob(b64)
+  if(raw.length!==expectedSize)throw Error('Video tải chưa đủ. Hãy thử lại.')
+  const bytes=new Uint8Array(raw.length)
+  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
+  return new Blob([bytes],{type:'video/mp4'})
+ }
+}
+
 async function syncPrivate(silent=false){
  if(syncing)return
  syncing=true
@@ -475,9 +565,9 @@ async function syncPrivate(silent=false){
   if(!Array.isArray(files))throw Error('Không đọc được danh sách video.')
   try{localStorage.setItem(deviceStore,deviceKey)}catch{toast('Trình duyệt không lưu được thiết bị.')}
   $('forgetDevice').hidden=false
-  $('googleText').textContent='Làm mới'
+  $('googleText').textContent='Đã ghép nối'
   $('googleBtn').classList.add('connected')
-  if(!files.length)throw Error('Đã kết nối. Chưa có clip Ranger 2, hãy thử lại sau.')
+  if(!files.length)throw Error('Đã kết nối. Chưa có clip mới, hãy thử lại sau.')
   const items=files.map(([name,size])=>entry(name,'',Number(name.match(/-(\d+)s\.mp4$/)[1]),Date.UTC(+name.slice(8,12),+name.slice(12,14)-1,+name.slice(14,16)),name,size)).sort((a,b)=>a.name.localeCompare(b.name))
   const sig=items.map(i=>i.name).join('|')
   if(silent&&sig===lastSig)return
@@ -491,33 +581,47 @@ async function syncPrivate(silent=false){
    v.currentTime=position
    paint(current.at+position)
   }else loadItems(items,i)
-  $('model').textContent='Sân trước · Thiết bị đã ghép nối'
+  if(!silent)toast(`Đã cập nhật ${items.length} bản ghi`)
  }catch(e){
   const msg=e.name==='TypeError'?'Không kết nối được dịch vụ. Hãy kiểm tra mạng và thử lại.':e.message
   if(!silent){$('gateDesc').textContent=msg;toast(msg)}
  }finally{syncing=false}
 }
+
 async function pairedVideo(c,signal){
  const r=await privateRead({op:'play',name:c.name},signal)
- const raw=atob(r.video)
- if(raw.length!==c.size)throw Error('Video tải chưa đủ. Hãy thử lại.')
- const bytes=new Uint8Array(raw.length)
- for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
- return new Blob([bytes],{type:'video/mp4'})
+ return decodeBase64Mp4(r.video,c.size)
 }
+
+$('pastePairForm').onsubmit=async e=>{
+ e.preventDefault()
+ const raw=$('pastePairInput').value
+ $('pastePairInput').value=''
+ const k=extractPairKey(raw)
+ if(!k){toast('Liên kết hoặc mã QR không hợp lệ.');return}
+ const prev=deviceKey
+ deviceKey=k
+ $('pastePairForm').hidden=true
+ await syncPrivate(false)
+ if(sourceMode!=='paired'){deviceKey=prev;return}
+ $('setupForm').hidden=true
+ $('gateLogin').textContent='Thử kết nối lại'
+}
+
 function forgetDevice(){
  try{localStorage.removeItem(deviceStore)}catch{}
  location.replace(location.pathname)
 }
 $('forgetDevice').onclick=forgetDevice
 $('forgetDevice').hidden=!deviceKey
+
 if(!deviceKey){
  const script=document.createElement('script')
  script.src='https://accounts.google.com/gsi/client'
  document.head.append(script)
 }else{
  $('setupForm').hidden=true
- $('setupBox').querySelector('.hint').textContent='Quên thiết bị để quay lại chế độ Google. Mã QR đã lưu ở nơi khác vẫn sử dụng được.'
+ $('setupBox').querySelector('.hint').textContent='Thiết bị này đã ghép nối bằng mã QR (vào thẳng không cần đăng nhập). Bấm Quên thiết bị nếu muốn hủy ghép nối trên máy này.'
  $('gateLogin').textContent='Thử kết nối lại'
  $('gateSetup').textContent='Cài đặt thiết bị'
  syncPrivate()
