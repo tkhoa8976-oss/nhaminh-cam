@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Nhà mình">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<title>Nhà mình · Xem lại camera</title>
+<link rel="stylesheet" href="./viewer.css">
+<header><div class="row wrap">
+  <div class="brand"><svg viewBox="0 0 36 36" width="34" height="34" fill="none"><path fill="#b39aff" d="M3 13Q3 10 6 8L15 2Q18 0 21 2L30 8Q33 10 33 13V28Q33 34 27 34H9Q3 34 3 28Z"/><circle fill="#1b1929" cx="18" cy="19" r="9"/><circle fill="#b39aff" cx="18" cy="19" r="4.7"/><circle fill="white" cx="21" cy="16" r="1.8"/></svg>Nhà mình</div>
+  <span class="section"><i data-i="history"></i>Xem lại Drive</span>
+  <div class="tools row">
+    <button id="installApp" class="border primary-pill" hidden><i data-i="download"></i><span>Cài App</span></button>
+    <button id="googleBtn" class="border"><svg width="19" height="17" viewBox="0 0 36 32" aria-hidden="true"><path fill="#41bf83" d="M12 0h12L6 31 0 21z"/><path fill="#ffca37" d="M12 0h12l12 21H24z"/><path fill="#5795fa" d="M12 21h24l-6 10H6z"/></svg><span id="googleText">Đăng nhập Google</span></button>
+    <button id="load" class="border"><i data-i="folder"></i><span>Mở tệp</span></button>
+    <input id="upload" type="file" accept="video/*,.mp4,.webm,.mov" multiple hidden>
+    <button class="icon" data-i="settings" title="Cài đặt" id="gear"></button>
+  </div>
+</div></header>
+
+<main class="wrap">
+  <div class="row heading">
+    <div><div class="row title"><h1 id="camera">Camera nhà mình</h1><span id="tag">Chưa đăng nhập</span></div><div id="model">Google Drive · Ranger 2 - Camera</div></div>
+    <div class="row days">
+      <button class="icon" id="prevDay" data-i="left" title="Ngày có video trước"></button>
+      <button id="calendar"><i data-i="calendar"></i><span id="day">--/--/----</span><i data-i="down"></i></button>
+      <button class="icon" id="nextDay" data-i="right" title="Ngày có video sau"></button>
+      <div id="dayList" hidden class="pop"></div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div id="deck">
+      <section id="player">
+        <div class="screen">
+          <video id="v" playsinline preload="metadata" aria-label="Video đang chọn"></video>
+          <div id="gate" class="gate">
+            <svg viewBox="0 0 36 36" width="54" height="54" fill="none"><path fill="#b39aff" d="M3 13Q3 10 6 8L15 2Q18 0 21 2L30 8Q33 10 33 13V28Q33 34 27 34H9Q3 34 3 28Z"/><circle fill="#1b1929" cx="18" cy="19" r="9"/><circle fill="#b39aff" cx="18" cy="19" r="4.7"/><circle fill="white" cx="21" cy="16" r="1.8"/></svg>
+            <h2 id="gateTitle">Xem lại camera từ Google Drive</h2>
+            <p id="gateDesc">Đăng nhập tài khoản Google của bạn để tải danh sách và phát lại các bản ghi từ thư mục <b>Ranger 2 - Camera</b>. Video chỉ phát trực tiếp giữa điện thoại của bạn và Google Drive.</p>
+            <button id="gateLogin" class="border primary-pill big-btn">Đăng nhập bằng Google</button>
+            <button id="gateSetup" class="link-btn">Chọn thư mục Drive</button>
+          </div>
+          <div id="loading" hidden>Đang tải bản ghi…</div>
+          <div id="error" hidden>Trình duyệt không phát được tệp này. Hãy thử MP4 H.264 hoặc bấm tải xuống.</div>
+          <span id="feedback" hidden></span>
+        </div>
+        <div class="controls row">
+          <div class="row">
+            <button class="icon" id="sound" title="Bật âm thanh" data-i="mute"></button>
+            <div class="relative"><button id="speed" title="Tốc độ phát">1×</button><div id="rates" hidden class="pop"></div></div>
+          </div>
+          <div class="transport row">
+            <button class="icon skip" id="prev" title="Bản ghi trước" data-i="prev"></button>
+            <button class="icon" id="back" title="Lùi 10 giây" data-i="back"></button>
+            <button class="icon" id="play" title="Phát" data-i="play"></button>
+            <button class="icon" id="ahead" title="Tiến 10 giây" data-i="ahead"></button>
+            <button class="icon skip" id="next" title="Bản ghi sau" data-i="next"></button>
+          </div>
+          <div class="row end">
+            <a id="download" class="icon" data-i="download" title="Tải bản ghi" download></a>
+            <button id="full" class="icon" data-i="full" title="Toàn màn hình"></button>
+          </div>
+        </div>
+        <input type="range" id="seek" value="0" step=".01" aria-label="Tua bản ghi">
+      </section>
+
+      <section class="timeline">
+        <div class="row">
+          <h2>Dòng thời gian</h2>
+          <div class="row scale"><button class="icon" title="Thu nhỏ dòng thời gian" id="less" data-i="minus"></button>
+          <button title="Hiển thị toàn bộ" id="span">--</button>
+          <button title="Phóng to dòng thời gian" class="icon" id="more" data-i="plus"></button></div>
+        </div>
+        <div id="track" tabindex="0" role="slider" aria-label="Dòng thời gian bản ghi">
+          <div class="strip"></div><div id="bars"></div><div id="ticks"></div>
+          <div id="needle"></div><b id="clock">--:--:--</b>
+        </div>
+      </section>
+    </div>
+
+    <aside>
+      <div class="row panel"><h2>Bản ghi</h2><span id="count">0</span><button id="refreshList" class="icon" data-i="refresh" title="Làm mới danh sách Google Drive"></button><button id="sort" class="icon" data-i="sort" title="Mới nhất trước"></button></div>
+      <div class="tabs row"><button id="all" class="active">Tất cả</button><button id="saved"><i data-i="mark"></i>Đã lưu</button></div>
+      <div id="list"><p>Đăng nhập Google để xem các bản ghi từ Google Drive.</p></div>
+    </aside>
+  </div>
+  <p id="info">Ứng dụng chạy trực tiếp trên trình duyệt, không lưu mật khẩu hay video trên máy chủ trung gian.</p>
+</main>
+
+<dialog id="setupBox">
+  <div class="row"><h2>Kết nối Google Drive</h2><button class="icon" id="closeSetup" data-i="close" title="Đóng"></button></div>
+  <p class="hint">Trang đọc video do ứng dụng tạo trong Drive. Video không được lưu trên GitHub.</p>
+  <form id="setupForm">
+
+    <label class="field"><span>Tên thư mục trên Google Drive</span><input id="folderInput" type="text" value="Ranger 2 - Camera" required></label>
+    <div class="cam-actions"><button type="submit" class="border primary-pill">Lưu &amp; Đăng nhập Google</button><button type="button" id="signOutBtn" class="border" hidden>Đăng xuất Google</button></div>
+  </form>
+  <p id="setupMsg" role="status"></p>
+</dialog>
+
+<dialog id="options">
+  <div class="row"><h2>Cài đặt phát</h2><button class="icon" id="close" title="Đóng" data-i="close"></button></div>
+  <label><input type="checkbox" id="auto"> Tự phát bản ghi tiếp theo</label>
+  <label><input type="checkbox" id="loop"> Lặp lại bản ghi hiện tại</label>
+  <p>Phím cách để phát/dừng. Dùng ← và → để tua 10 giây, F để toàn màn hình.</p>
+  <button id="openSetupFromOpt" class="border">Thư mục Drive / Đăng xuất</button>
+</dialog>
+
+<div id="toast" hidden role="status"></div>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="./app.js"></script>
+</html>

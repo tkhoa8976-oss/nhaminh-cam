@@ -1,0 +1,450 @@
+'use strict';
+const $=id=>document.getElementById(id), v=$('v');
+const shapes={
+ history:'M3 12a9 9 0 1 1 2.7 6.4M3 5v7h6M12 7v5l3 2',
+ folder:'M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v1M3 7v12q0 2 2 2h13q2 0 2-2l2-8H6l-3 9',
+ settings:'M9 4l1-2h4l1 2 2 1 2-.2 2 3.4-1 2v3.6l1 2-2 3.4-2-.2-2 1-1 2h-4l-1-2-2-1-2 .2-2-3.4 1-2v-3.6l-1-2 2-3.4L7 5z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+ left:'M15 6l-6 6 6 6',right:'M9 6l6 6-6 6',down:'M6 9l6 6 6-6',calendar:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18',
+ mute:'M11 4L6 9H2v6h4l5 5zM16 10l5 5m0-5-5 5',volume:'M11 4L6 9H2v6h4l5 5zM15 9q3 3 0 6m3-9q6 6 0 12',
+ prev:'M6 5v14M19 5L9 12l10 7z',next:'M18 5v14M5 5l10 7-10 7z',
+ back:'M3 4v5h5M3 9a9 9 0 1 1 .3 7',ahead:'M21 4v5h-5m5 0a9 9 0 1 0-.3 7',
+ play:'M7 4l12.5 8L7 20z',pause:'M6 5h3.5v14H6zM15 5h3.5v14H15z',
+ download:'M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M12 3v12m-5-5 5 5 5-5',
+ full:'M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5',minus:'M5 12h14',plus:'M5 12h14M12 5v14',
+ sort:'M3 6h12M3 12h8m-8 6h4M18 9v11m-4-4 4 4 4-4',mark:'M5 21V5q0-2 2-2h10q2 0 2 2v16l-7-5z',
+ close:'M6 6l12 12M6 18 18 6',refresh:'M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5'
+};
+function svg(k){
+ const filled=['prev','next','play','pause'].includes(k)
+ return '<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" fill="'+(filled?'currentColor':'none')+'" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75"><path d="'+shapes[k]+'"/>'+(['back','ahead'].includes(k)?'<text x="12" y="15.5" font-size="9" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">10</text>':'')+'</svg>'
+}
+function icon(node,k,label){node.innerHTML=svg(k);if(label){node.title=label;node.setAttribute('aria-label',label)}}
+document.querySelectorAll('[data-i]').forEach(e=>icon(e,e.dataset.i,e.title))
+
+const pad=n=>String(n).padStart(2,'0'), hh=n=>[Math.floor(n/3600)%24,Math.floor(n/60)%60,Math.floor(n)%60].map(pad).join(':'), dateStr=s=>s.slice(6)+'/'+s.slice(4,6)+'/'+s.slice(0,4)
+const duration=n=>n<3600?hh(n).slice(3):hh(n)
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x))
+const read=(key,def)=>{try{return JSON.parse(localStorage.getItem('nhaminh.gh.'+key))??def}catch{return def}}
+const write=(key,val)=>{try{localStorage.setItem('nhaminh.gh.'+key,JSON.stringify(val))}catch{}}
+
+const marks=new Set(read('marks',[]))
+const blobCache=new Map() // fileId -> {url, size}
+let data=[],day=[],current=null,days=[],rate=1,onlySaved=false,reverse=true,sourceMode='none',zoom=1,origin=0,width=1,start=0,end=1,drag=null,notice,flash,paintRaf=0
+let accessToken='',tokenExpiresAt=0,tokenClient=null,loadAbort=null,folderIdCache='',lastSig=''
+
+const DRIVE_API='https://www.googleapis.com/drive/v3'
+const SCOPE='https://www.googleapis.com/auth/drive.file'
+
+function toast(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(notice);notice=setTimeout(()=>$('toast').hidden=true,3000)}
+
+function entry(name,url,seconds,modified,fileId,size){
+ const m=name.match(/(20\d\d[01]\d[0-3]\d)[_-]([0-2]\d)([0-5]\d)([0-5]\d)/)
+ const d=new Date(modified||Date.now())
+ const date=m?m[1]:d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())
+ const at=m?+m[2]*3600 + +m[3]*60 + +m[4]:d.getHours()*3600+d.getMinutes()*60+d.getSeconds()
+ return {date,at,name,url,seconds,fileId:fileId||'',size:size||0,id:[name,modified||'',seconds].join('|')}
+}
+
+function pop(container,values,active,display,act){
+ container.replaceChildren()
+ for(const value of values){
+  const btn=document.createElement('button')
+  btn.className=value===active?'active':''
+  btn.textContent=display(value)
+  btn.onclick=()=>{act(value);container.hidden=true}
+  container.append(btn)
+ }
+}
+
+function loadItems(items,index){
+ if(!items.length){
+  data=[];day=[];current=null;days=[]
+  $('count').textContent='0'
+  $('list').innerHTML='<p>Chưa có bản ghi MP4 nào trong thư mục này.</p>'
+  return
+ }
+ data=items.sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at)
+ days=[...new Set(data.map(x=>x.date))]
+ onlySaved=false
+ $('gate').hidden=true
+ $('camera').textContent=sourceMode==='local'?'Video trên máy':'Camera nhà mình'
+ $('model').textContent=sourceMode==='local'?'Phát cục bộ · '+items.length+' tệp':'Google Drive · '+(read('folder','Ranger 2 - Camera'))
+ pickDay(data.at(index))
+}
+
+function pickDay(item){
+ day=data.filter(c=>c.date===item.date)
+ const idx=days.indexOf(item.date)
+ $('prevDay').disabled=idx===0;$('nextDay').disabled=idx===days.length-1
+ $('day').textContent=dateStr(item.date)
+ pop($('dayList'),[...days].reverse(),item.date,dateStr,x=>pickDay(data.find(c=>c.date===x)))
+ start=day[0].at;end=Math.max(...day.map(c=>c.at+c.seconds));zoom=1
+ choose(item,0,false)
+}
+
+function renderList(){
+ const list=$('list'),scroll=list.scrollTop
+ list.replaceChildren()
+ const visible=day.filter(c=>!onlySaved||marks.has(c.id))
+ $('count').textContent=visible.length
+ $('all').classList.toggle('active',!onlySaved);$('saved').classList.toggle('active',onlySaved)
+ if(reverse)visible.reverse()
+ for(const c of visible){
+  const row=document.createElement('div'),chosen=c===current
+  row.className='entry'+(chosen?' chosen':'')
+  const mb=c.size?` · ${(c.size/1e6).toFixed(1)} MB`:''
+  row.innerHTML='<button class="clip"><span class="thumb">'+svg('play')+'<em>'+duration(c.seconds)+'</em></span><span><strong>'+hh(c.at)+'</strong><small>'+(chosen?'Đang chọn':'đến '+hh(c.at+c.seconds)+mb)+'</small></span></button><button class="icon star"></button>'
+  const [clip,star]=row.querySelectorAll('button')
+  clip.title=c.name;clip.onclick=()=>choose(c,0,true)
+  const marked=marks.has(c.id)
+  star.classList.toggle('on',marked);icon(star,'mark',marked?'Bỏ lưu':'Đánh dấu')
+  star.setAttribute('aria-pressed',marked)
+  star.onclick=()=>{
+   if(marked)marks.delete(c.id);else marks.add(c.id)
+   write('marks',[...marks]);renderList();toast(marked?'Đã bỏ dấu trang':'Đã đánh dấu trên thiết bị này')
+  }
+  list.append(row)
+ }
+ if(!visible.length)list.innerHTML='<p>Chưa có bản ghi nào được đánh dấu trong ngày này.</p>'
+ list.scrollTop=scroll
+ state()
+}
+
+function state(){
+ icon($('play'),v.paused?'play':'pause',v.paused?'Phát':'Tạm dừng')
+ const label=document.querySelector('.chosen small')
+ if(label&&current)label.textContent=v.ended?'Đã xem':v.paused?'Đang chọn':'Đang phát'
+}
+function run(){v.play().catch(e=>{if(e.name!=='AbortError')state()})}
+
+async function fetchDriveClipBlob(c){
+ if(blobCache.has(c.fileId))return blobCache.get(c.fileId).url
+ if(loadAbort)loadAbort.abort()
+ const ctrl=new AbortController()
+ loadAbort=ctrl
+ $('loading').hidden=false
+ $('loading').textContent='Đang tải video từ Google Drive…'
+ await ensureValidToken(false)
+ const res=await fetch(`${DRIVE_API}/files/${encodeURIComponent(c.fileId)}?alt=media`,{
+  headers:{Authorization:'Bearer '+accessToken},
+  signal:ctrl.signal
+ })
+ if(res.status===401){accessToken='';throw Error('Phiên Google hết hạn, bấm Đăng nhập lại.')}
+ if(!res.ok)throw Error('Không tải được video từ Drive (HTTP '+res.status+').')
+ const total=Number(res.headers.get('content-length'))||c.size||0
+ let blob
+ if(res.body&&total>0){
+  const reader=res.body.getReader(),parts=[]
+  let got=0
+  while(true){
+   const {done,value}=await reader.read()
+   if(done)break
+   parts.push(value);got+=value.length
+   const pct=Math.min(99,Math.round(got*100/total))
+   $('loading').textContent=`Đang tải video (${pct}%)…`
+  }
+  blob=new Blob(parts,{type:'video/mp4'})
+ }else{
+  blob=await res.blob()
+ }
+ const url=URL.createObjectURL(blob)
+ blobCache.set(c.fileId,{url,size:blob.size})
+ // Keep at most 4 recent clips in RAM for smooth mobile memory usage
+ if(blobCache.size>4){
+  const oldestKey=blobCache.keys().next().value
+  if(oldestKey!==c.fileId){
+   URL.revokeObjectURL(blobCache.get(oldestKey).url)
+   blobCache.delete(oldestKey)
+  }
+ }
+ return url
+}
+
+async function choose(c,t=0,play=!v.paused){
+ if(!c)return
+ const change=c!==current
+ if(change){
+  v.pause();current=c
+  $('error').hidden=true
+  $('tag').hidden=!c.name.startsWith('DEMO-')
+  if(c.name.startsWith('DEMO-'))$('tag').textContent='Bản mẫu'
+  $('info').textContent=c.name+(c.size?` · ${(c.size/1e6).toFixed(2)} MB`:'')
+  $('seek').max=c.seconds
+  $('prev').disabled=c===day[0];$('next').disabled=c===day.at(-1)
+  renderList()
+  const row=document.querySelector('.chosen'),list=$('list')
+  if(row){const y=row.getBoundingClientRect().top-list.getBoundingClientRect().top
+   if(y<0||y+row.offsetHeight>list.clientHeight)list.scrollTop+=y-list.clientHeight/2+row.offsetHeight/2}
+  try{
+   const srcUrl=sourceMode==='drive'?await fetchDriveClipBlob(c):c.url
+   if(current!==c)return
+   $('loading').hidden=true
+   v.src=srcUrl;v.playbackRate=rate
+   $('download').href=srcUrl;$('download').download=c.name
+  }catch(e){
+   if(e.name==='AbortError')return
+   $('loading').hidden=true
+   $('error').hidden=false;$('error').textContent=e.message||'Lỗi tải video.'
+   return
+  }
+ }
+ v.currentTime=clamp(t,0,c.seconds)
+ if(play)run();else v.pause()
+ if(!drag)layout(c.at+t)
+ paint(c.at+t)
+}
+
+function layout(now){
+ if(!day.length)return
+ const track=$('track')
+ width=Math.max(1,(end-start)/zoom);origin=clamp(now-width/2,start,Math.max(start,end-width))
+ $('span').textContent=width>=60?+(width/60).toFixed(1)+' phút':Math.max(1,Math.round(width))+' giây'
+ $('less').disabled=zoom===1;$('more').disabled=width<=15
+ let bars='',ticks=''
+ for(const c of day){
+  const x=100*(c.at-origin)/width,w=100*c.seconds/width
+  if(x+w>0&&x<100)bars+='<div class="'+(current===c?'current':'')+'" style="left:'+x+'%;width:'+Math.max(.35,w)+'%"></div>'
+ }
+ $('bars').innerHTML=bars
+ const count=track.clientWidth<520?3:6
+ for(let i=0;i<=count*5;i++){
+  const pct=i*100/(count*5)
+  ticks+='<i style="left:'+pct+'%"></i>'
+  if(i%5===0){
+   const time=hh(Math.round(origin+width*pct/100))
+   ticks+='<span style="left:'+pct+'%;transform:translateX(-'+(i===0?0:i===count*5?100:50)+'%)">'+(width>=count*60?time.slice(0,5):time)+'</span>'
+  }
+ }
+ $('ticks').innerHTML=ticks
+ track.setAttribute('aria-valuemin',start);track.setAttribute('aria-valuemax',end)
+}
+
+function paint(now){
+ if(!current)return
+ if(now===undefined)now=current.at+v.currentTime
+ if(!drag&&(now>origin+width+.01||now<origin))layout(now)
+ const p=clamp((now-origin)/width,0,1)
+ $('needle').style.left=100*p+'%'
+ $('clock').style.left='clamp(0px, calc('+p*100+'% - 36px), calc(100% - 72px))'
+ $('clock').textContent=hh(now)
+ $('track').setAttribute('aria-valuenow',now);$('track').setAttribute('aria-valuetext',hh(now))
+ $('seek').value=now-current.at
+ $('seek').style.setProperty('--p',100*(now-current.at)/Math.max(1,current.seconds)+'%')
+}
+function schedulePaint(now){if(paintRaf)return;paintRaf=requestAnimationFrame(()=>{paintRaf=0;paint(now)})}
+
+function jump(now,play){
+ if(!day.length)return
+ const target=day.find(c=>c.at<=now&&now<c.at+c.seconds) || day.find(c=>c.at>now) || day.at(-1)
+ choose(target,clamp(now-target.at,0,target.seconds),play)
+}
+function skip(delta){
+ if(!current)return
+ let idx=day.indexOf(current),t=v.currentTime+delta
+ while(t<0&&idx>0)t+=day[--idx].seconds
+ while(t>=day[idx].seconds&&idx<day.length-1)t-=day[idx++].seconds
+ choose(day[idx],clamp(t,0,day[idx].seconds))
+}
+function resize(z){if(!current)return;zoom=z;layout(current.at+v.currentTime);paint()}
+
+$('more').onclick=()=>resize(zoom*2);$('less').onclick=()=>resize(Math.max(1,zoom/2));$('span').onclick=()=>resize(1)
+const track=$('track')
+function scrub(e){if(!day.length)return;const box=track.getBoundingClientRect();jump(origin+width*clamp((e.clientX-box.left)/box.width,0,1),false)}
+track.onpointerdown=e=>{if(!day.length)return;drag={playing:!v.paused};track.setPointerCapture(e.pointerId);scrub(e)}
+track.onpointermove=e=>{if(drag)scrub(e)}
+track.onlostpointercapture=()=>{if(!drag)return;const resume=drag.playing;drag=null;resize(zoom);if(resume)run()}
+$('seek').oninput=()=>{if(!current)return;v.currentTime=+$('seek').value;schedulePaint()}
+$('play').onclick=()=>{if(!current)return;v.paused?run():v.pause()}
+v.onclick=()=>{if(!current)return;$('play').click();icon($('feedback'),v.paused?'pause':'play');$('feedback').hidden=false;clearTimeout(flash);flash=setTimeout(()=>$('feedback').hidden=true,450)}
+v.ondblclick=()=>$('full').click()
+v.onplay=v.onpause=state;v.ontimeupdate=()=>schedulePaint()
+v.onerror=()=>{if(current)$('error').hidden=false}
+v.onended=()=>{
+ if(!current)return
+ const next=day[day.indexOf(current)+1]
+ if($('loop').checked)choose(current,0,true)
+ else if($('auto').checked&&next)choose(next,0,true)
+ else state()
+}
+v.addEventListener('loadedmetadata',()=>{
+ if(!current||!Number.isFinite(v.duration)||v.duration<=0||Math.abs(v.duration-current.seconds)<.5)return
+ current.seconds=v.duration;$('seek').max=v.duration
+ end=Math.max(...day.map(c=>c.at+c.seconds));renderList();resize(zoom)
+})
+v.muted=true
+$('sound').onclick=()=>{v.muted=!v.muted;icon($('sound'),v.muted?'mute':'volume',v.muted?'Bật âm thanh':'Tắt âm thanh')}
+$('prev').onclick=()=>choose(day[day.indexOf(current)-1],0,true)
+$('next').onclick=()=>choose(day[day.indexOf(current)+1],0,true)
+$('back').onclick=()=>skip(-10);$('ahead').onclick=()=>skip(10)
+$('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if($('player').requestFullscreen)await $('player').requestFullscreen();else v.webkitEnterFullscreen()}catch{toast('Thiết bị không hỗ trợ toàn màn hình')}}
+$('all').onclick=()=>{onlySaved=false;renderList()};$('saved').onclick=()=>{onlySaved=true;renderList()}
+$('sort').onclick=()=>{reverse=!reverse;$('sort').style.transform=reverse?'':'scaleY(-1)';$('sort').title=reverse?'Mới nhất trước':'Cũ nhất trước';renderList();$('list').scrollTop=0}
+$('prevDay').onclick=()=>pickDay(data.find(c=>c.date===days[days.indexOf(current.date)-1]))
+$('nextDay').onclick=()=>pickDay(data.find(c=>c.date===days[days.indexOf(current.date)+1]))
+$('gear').onclick=()=>$('options').showModal();$('close').onclick=()=>$('options').close()
+for(const key of ['auto','loop']){$(key).checked=read(key,key==='auto');$(key).onchange=()=>write(key,$(key).checked)}
+function rates(){pop($('rates'),[.5,1,1.5,2,4,8],rate,n=>n+'×',n=>{v.playbackRate=rate=n;$('speed').textContent=n+'×';rates()})}
+rates()
+document.addEventListener('click',e=>{for(const [btn,menu] of [['calendar','dayList'],['speed','rates']]){$(menu).hidden=$(btn).contains(e.target)?!$(menu).hidden:true}})
+document.onkeydown=e=>{
+ if($('options').open||$('setupBox').open||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return
+ if(e.key==='Escape')$('dayList').hidden=$('rates').hidden=true
+ if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();$('play').click()}
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();skip(e.key==='ArrowLeft'?-10:10)}
+ if(e.key.toLowerCase()==='f'&&!e.ctrlKey&&!e.metaKey)$('full').click()
+}
+window.onresize=()=>resize(zoom)
+
+// Local file open fallback
+$('load').onclick=()=>$('upload').click()
+$('upload').onchange=async e=>{
+ const files=Array.from(e.target.files),items=[]
+ for(const f of files){const url=URL.createObjectURL(f);items.push(entry(f.name,url,300,f.lastModified,'',f.size))}
+ e.target.value=''
+ if(items.length){sourceMode='local';loadItems(items,-1)}
+}
+
+// ===== Google Drive Direct OAuth (Browser GIS, Zero Backend) =====
+function getClientId(){return '25238947158-bogrgnbvkvjeo9rv5c1oguc5h2o1esgl.apps.googleusercontent.com'}
+
+function ensureTokenClient(){
+ const cid=getClientId()
+ if(!cid)return null
+ if(!window.google?.accounts?.oauth2)throw Error('Đang tải Google Sign-In, thử lại sau 2 giây.')
+ if(!tokenClient){
+  tokenClient=google.accounts.oauth2.initTokenClient({client_id:cid,scope:SCOPE,include_granted_scopes:false,callback:()=>{}})
+ }
+ return tokenClient
+}
+
+function requestGoogleToken(promptMode=''){
+ return new Promise((resolve,reject)=>{
+  let tc
+  try{tc=ensureTokenClient()}catch(e){return reject(e)}
+  if(!tc){openSetup('Nhập Google OAuth Web Client ID một lần để kết nối Google Drive.');return reject(Error('Chưa có Client ID'))}
+  tc.callback=resp=>{
+   if(resp.error)return reject(Error('Đăng nhập Google thất bại: '+resp.error))
+   accessToken=resp.access_token
+   tokenExpiresAt=Date.now()+Math.max(300,(Number(resp.expires_in||3600)-90))*1000
+   $('googleBtn').classList.add('connected')
+   $('googleText').textContent='Google Drive'
+   $('signOutBtn').hidden=false
+   resolve(accessToken)
+  }
+  tc.requestAccessToken({prompt:promptMode})
+ })
+}
+
+async function ensureValidToken(interactive=true){
+ if(accessToken&&Date.now()<tokenExpiresAt)return accessToken
+
+ return requestGoogleToken(interactive?'select_account':'')
+}
+
+async function driveJson(path){
+ const res=await fetch(DRIVE_API+path,{headers:{Authorization:'Bearer '+accessToken}})
+ if(res.status===401){accessToken='';throw Error('Phiên Google hết hạn, bấm Đăng nhập Google lại.')}
+ const json=await res.json()
+ if(!res.ok)throw Error(json.error?.message||'Lỗi đọc Google Drive')
+ return json
+}
+
+async function findFolderId(){
+ if(folderIdCache)return folderIdCache
+ const name=read('folder','Ranger 2 - Camera').replace(/'/g,"\\'")
+ const q=`name='${name}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
+ const d=await driveJson('/files?'+new URLSearchParams({q,fields:'files(id,name)',pageSize:'5'}))
+ const f=d.files?.[0]
+ if(!f)throw Error(`Không tìm thấy thư mục "${name}" trong Google Drive của tài khoản này.`)
+ folderIdCache=f.id
+ return f.id
+}
+
+async function syncDrive(silent=false){
+ try{
+  if(silent&&Date.now()>=tokenExpiresAt)return
+  await ensureValidToken(!silent)
+  const fid=await findFolderId()
+  const q=`'${fid}' in parents and trashed=false`
+  const d={files:[]}
+  let pageToken=''
+  do{
+   const params=new URLSearchParams({q,fields:'nextPageToken,files(id,name,size,modifiedTime,videoMediaMetadata(durationMillis))',pageSize:'1000',orderBy:'modifiedTime desc'})
+   if(pageToken)params.set('pageToken',pageToken)
+   const page=await driveJson('/files?'+params)
+   d.files.push(...(page.files||[]))
+   pageToken=page.nextPageToken
+  }while(pageToken)
+  const rows=(d.files||[]).filter(f=>/^[^/\\]+\.mp4$/i.test(f.name||'')&&Number(f.size)>0)
+  const sig=rows.map(r=>r.id+':'+r.size).join('|')
+  if(silent&&sig===lastSig)return
+  lastSig=sig
+  const items=rows.map(r=>{
+   const sec=Number(r.videoMediaMetadata?.durationMillis)/1000||Number(r.name.match(/-(\d+(?:\.\d+)?)s\.mp4$/i)?.[1])||300
+   return entry(r.name,'',sec,Date.parse(r.modifiedTime),r.id,Number(r.size))
+  })
+  const curName=current?.name
+  sourceMode='drive'
+  const sorted=[...items].sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at)
+  const keepIdx=curName?sorted.findIndex(x=>x.name===curName):-1
+  const idx=keepIdx>=0?keepIdx:sorted.findLastIndex(x=>!x.name.startsWith('DEMO-'))
+  loadItems(items,idx)
+  if(!silent)toast(`Đã tải ${items.length} bản ghi từ Google Drive`)
+ }catch(e){
+  if(!silent)toast(e.message||'Chưa kết nối được Google Drive.')
+ }
+}
+
+function openSetup(msg=''){
+
+ $('folderInput').value=read('folder','Ranger 2 - Camera')
+ $('signOutBtn').hidden=!accessToken
+ $('setupMsg').textContent=msg
+ $('setupBox').showModal()
+}
+
+$('gateLogin').onclick=()=>getClientId()?syncDrive(false):openSetup('Nhập Web Client ID từ Google Cloud để bắt đầu.')
+$('gateSetup').onclick=()=>openSetup()
+$('openSetupFromOpt').onclick=()=>{$('options').close();openSetup()}
+$('closeSetup').onclick=()=>$('setupBox').close()
+$('googleBtn').onclick=()=>accessToken?syncDrive(false):$('gateLogin').click()
+$('refreshList').onclick=()=>syncDrive(false)
+
+$('setupForm').onsubmit=async e=>{
+ e.preventDefault()
+
+ const folder=$('folderInput').value.trim()||'Ranger 2 - Camera'
+ write('folder',folder)
+ tokenClient=null;folderIdCache='';accessToken=''
+ $('setupBox').close()
+ await syncDrive(false)
+}
+
+$('signOutBtn').onclick=()=>{
+ loadAbort?.abort();v.pause();v.removeAttribute('src');v.load()
+ accessToken='';tokenExpiresAt=0;folderIdCache='';lastSig=''
+ for(const b of blobCache.values())URL.revokeObjectURL(b.url)
+ blobCache.clear()
+ $('googleBtn').classList.remove('connected')
+ $('googleText').textContent='Đăng nhập Google'
+ $('gate').hidden=false
+ $('setupBox').close()
+ location.reload()
+}
+
+// Auto refresh Drive every 60s when signed in & paused
+setInterval(()=>{if(accessToken&&sourceMode==='drive'&&v.paused)syncDrive(true)},60000)
+
+// PWA Service Worker & Install button
+if('serviceWorker' in navigator&&location.protocol.startsWith('http')){
+ navigator.serviceWorker.register('./sw.js').catch(()=>{})
+}
+let deferredInstall=null
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;$('installApp').hidden=false})
+$('installApp').onclick=async()=>{
+ if(!deferredInstall)return
+ deferredInstall.prompt()
+ await deferredInstall.userChoice.catch(()=>{})
+ deferredInstall=null;$('installApp').hidden=true
+}
+
