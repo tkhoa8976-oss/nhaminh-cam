@@ -33,7 +33,7 @@ const BEACON_NAME='Ranger2-20990101-000000-1s.mp4'
 let data=[],day=[],current=null,days=[],rate=1,listTab='hour',reverse=true,sourceMode='none',liveView=false,zoom=1,origin=0,width=1,start=0,end=1,drag=null,notice,flash,paintRaf=0
 let pendingSeek=null,prefetchingId=''
 let accessToken='',tokenExpiresAt=0,tokenClient=null,loadAbort=null,folderIdCache='',lastSig=''
-let liveOrigin=read('liveOrigin',''),mergedHours=[]
+let liveOrigin=read('liveOrigin',''),liveToken=read('liveToken',''),mergedHours=[]
 let liveQual='360p',liveFast=false,liveCtrl=null,liveChase=null,liveBlobUrl=null,liveUsingHls=false
 const liveVid=$('liveVid'),liveImg=$('liveImg')
 const isApple=/iPhone|iPad|iPod/i.test(navigator.userAgent)||(!window.MediaSource&&liveVid.canPlayType('application/vnd.apple.mpegurl'))
@@ -62,7 +62,8 @@ function pop(container,values,active,display,act){
  }
 }
 
-function keyParam(){return deviceKey?encodeURIComponent(deviceKey):''}
+function activeAuthKey(){return liveToken||deviceKey||''}
+function keyParam(){const k=activeAuthKey();return k?encodeURIComponent(k):''}
 function liveApiUrl(path,extra=''){
  if(!liveOrigin)return ''
  const sep=path.includes('?')?'&':'?'
@@ -75,7 +76,7 @@ function stopLiveStream(notifyServer=true){
  liveVid.pause();liveVid.removeAttribute('src');liveVid.load()
  liveImg.hidden=true;liveImg.removeAttribute('src')
  if(liveBlobUrl){URL.revokeObjectURL(liveBlobUrl);liveBlobUrl=null}
- if(notifyServer&&liveOrigin&&deviceKey){
+ if(notifyServer&&liveOrigin&&activeAuthKey()){
   fetch(liveApiUrl('/stop'),{method:'POST',keepalive:true,mode:'cors'}).catch(()=>{})
  }
 }
@@ -183,14 +184,16 @@ function startLiveMuxAudio(){
 
 async function startLivePlayback(){
  if(!liveView)return
- if(!liveOrigin){
+ if(!liveOrigin||!activeAuthKey()){
   $('liveState').hidden=false
   $('liveState').textContent='Đang tìm kết nối trực tiếp từ điện thoại Realme…'
   await discoverLiveOrigin()
  }
- if(!liveOrigin){
+ if(!liveOrigin||!activeAuthKey()){
   $('liveState').hidden=false
-  $('liveState').textContent='Chưa thấy máy Realme trực tuyến. Kiểm tra Wi-Fi máy Realme rồi bấm Tải lại.'
+  $('liveState').textContent=(!deviceKey&&!accessToken)
+   ?'Chạm vào đây để đăng nhập Google hoặc ghép QR 1 lần để xem trực tiếp.'
+   :'Chưa thấy máy Realme trực tuyến. Kiểm tra Wi-Fi máy Realme rồi bấm Tải lại.'
   return
  }
  if(liveFast)return startLiveMjpeg()
@@ -227,8 +230,18 @@ function setLiveMode(on){
  }
 }
 
-$('liveState').onclick=()=>{
+$('liveState').onclick=async()=>{
  if(!liveView)return
+ if(!liveOrigin||!activeAuthKey()){
+  if(!deviceKey&&!accessToken){
+   await syncDrive(false)
+   if(accessToken)startLivePlayback()
+   return
+  }
+  await discoverLiveOrigin()
+  startLivePlayback()
+  return
+ }
  if(liveFast){startLiveMjpeg();return}
  liveVid.play().then(()=>{$('liveState').hidden=true}).catch(()=>startLivePlayback())
 }
@@ -727,20 +740,33 @@ async function syncDrive(silent=false){
    pageToken=page.nextPageToken
   }while(pageToken)
   const rows=(d.files||[]).filter(f=>/^[^/\\]+\.mp4$/i.test(f.name||'')&&Number(f.size)>0)
-  const sig=rows.map(r=>r.id+':'+r.size).join('|')
+  const beaconRow=rows.find(r=>r.name===BEACON_NAME)
+  const videoRows=rows.filter(r=>r.name!==BEACON_NAME&&!r.name.startsWith('Ranger2-2099'))
+  if(beaconRow){
+   await discoverLiveOrigin(beaconRow.id)
+   await fetchMergedHours()
+  }
+  const sig=videoRows.map(r=>r.id+':'+r.size).join('|')+'||'+mergedHours.map(h=>h.name).join('|')
   if(silent&&sig===lastSig)return
   lastSig=sig
-  const items=rows.map(r=>{
+  const items=videoRows.map(r=>{
    const sec=Number(r.videoMediaMetadata?.durationMillis)/1000||Number(r.name.match(/-(\d+(?:\.\d+)?)s\.mp4$/i)?.[1])||300
    return entry(r.name,'',sec,Date.parse(r.modifiedTime),r.id,Number(r.size))
   })
   const curName=current?.name
   sourceMode='drive'
+  if(current?.isHour){
+   const keepH=mergedHours.find(h=>h.name===current.name)
+   data=items.sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at)
+   days=[...new Set([...data.map(x=>x.date),...mergedHours.map(x=>x.date)])].sort()
+   day=data.filter(c=>c.date===current.date)
+   if(keepH){renderList();return}
+  }
   const sorted=[...items].sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at)
   const keepIdx=curName?sorted.findIndex(x=>x.name===curName):-1
   const idx=keepIdx>=0?keepIdx:sorted.findLastIndex(x=>!x.name.startsWith('DEMO-'))
   loadItems(items,idx)
-  if(!silent)toast(`Đã tải ${items.length} bản ghi từ Google Drive`)
+  if(!silent)toast(`Đã tải ${mergedHours.length?mergedHours.length+' video gộp 1h · ':''}${items.length} đoạn từ Drive`)
  }catch(e){
   if(!silent)toast(e.message||'Chưa kết nối được Google Drive.')
  }
@@ -840,14 +866,35 @@ async function decodeBase64Mp4(b64,expectedSize){
  }
 }
 
-async function discoverLiveOrigin(){
- if(!deviceKey)return ''
+async function discoverLiveOrigin(driveBeaconId=''){
  try{
-  const r=await privateRead({op:'play',name:BEACON_NAME},AbortSignal.timeout(15000))
-  const parsed=JSON.parse(atob(r.video))
+  let parsed=null
+  if(deviceKey){
+   const r=await privateRead({op:'play',name:BEACON_NAME},AbortSignal.timeout(15000))
+   parsed=JSON.parse(atob(r.video))
+  }else if(accessToken){
+   let bid=driveBeaconId
+   if(!bid){
+    const fid=await findFolderId()
+    const q=`'${fid}' in parents and name='${BEACON_NAME}' and trashed=false`
+    const d=await driveJson('/files?'+new URLSearchParams({q,fields:'files(id)',pageSize:'1'}))
+    bid=d.files?.[0]?.id||''
+   }
+   if(bid){
+    const res=await fetch(`${DRIVE_API}/files/${encodeURIComponent(bid)}?alt=media`,{
+     headers:{Authorization:'Bearer '+accessToken},
+     signal:AbortSignal.timeout(15000)
+    })
+    if(res.ok)parsed=await res.json()
+   }
+  }
   if(parsed&&typeof parsed.live==='string'&&parsed.live.startsWith('https://')){
    liveOrigin=parsed.live.replace(/\/+$/,'')
    write('liveOrigin',liveOrigin)
+   if(typeof parsed.t==='string'&&/^[\w-]{43}$/.test(parsed.t)){
+    liveToken=parsed.t
+    write('liveToken',liveToken)
+   }
    return liveOrigin
   }
  }catch{}
@@ -855,7 +902,7 @@ async function discoverLiveOrigin(){
 }
 
 async function fetchMergedHours(){
- if(!liveOrigin||!deviceKey)return []
+ if(!liveOrigin||!activeAuthKey())return []
  try{
   const res=await fetch(liveApiUrl('/api/hours'),{mode:'cors',cache:'no-store',signal:AbortSignal.timeout(12000)})
   if(!res.ok)return mergedHours
