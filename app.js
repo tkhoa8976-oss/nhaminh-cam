@@ -34,7 +34,7 @@ let data=[],day=[],current=null,days=[],rate=1,listTab='hour',reverse=true,sourc
 let pendingSeek=null,prefetchingId=''
 let accessToken='',tokenExpiresAt=0,tokenClient=null,loadAbort=null,folderIdCache='',lastSig=''
 let liveOrigin=read('liveOrigin',''),liveToken=read('liveToken',''),mergedHours=[]
-let liveQual='360p',liveFast=false,liveCtrl=null,liveChase=null,liveBlobUrl=null,liveUsingHls=false
+let liveQual='360p',liveFast=false,liveCtrl=null,liveChase=null,liveBlobUrl=null,liveUsingHls=false,hlsInst=null
 const liveVid=$('liveVid'),liveImg=$('liveImg')
 const isApple=/iPhone|iPad|iPod/i.test(navigator.userAgent)||(!window.MediaSource&&liveVid.canPlayType('application/vnd.apple.mpegurl'))
 
@@ -71,8 +71,10 @@ function liveApiUrl(path,extra=''){
 }
 
 function stopLiveStream(notifyServer=true){
+ if(hlsInst){try{hlsInst.destroy()}catch{};hlsInst=null}
  if(liveCtrl){try{liveCtrl.abort()}catch{};liveCtrl=null}
  if(liveChase){clearInterval(liveChase);liveChase=null}
+ liveVid.playbackRate=1
  liveVid.pause();liveVid.removeAttribute('src');liveVid.load()
  liveImg.hidden=true;liveImg.removeAttribute('src')
  if(liveBlobUrl){URL.revokeObjectURL(liveBlobUrl);liveBlobUrl=null}
@@ -118,13 +120,64 @@ function startLiveHls(){
  })
 }
 
+function startLiveHlsJs(){
+ stopLiveStream(false)
+ liveFast=false;liveUsingHls=true
+ $('liveFast').classList.remove('active')
+ liveImg.hidden=true;liveVid.hidden=false
+ $('liveState').hidden=false
+ $('liveState').textContent='Đang mở luồng '+(liveQual==='3k'?'3K Siêu nét':'360p mượt')+' (có âm thanh)…'
+ const src=liveApiUrl('/hls/live.m3u8','q='+liveQual+'&t='+Date.now())
+ const hls=new window.Hls({
+  lowLatencyMode:false,
+  enableWorker:true,
+  liveSyncDurationCount:2,
+  liveMaxLatencyDurationCount:5,
+  maxLiveSyncPlaybackRate:1.08,
+  maxBufferLength:12,
+  maxMaxBufferLength:24,
+  backBufferLength:8,
+  fragLoadingTimeOut:15000,
+  manifestLoadingTimeOut:15000,
+  levelLoadingTimeOut:15000
+ })
+ hlsInst=hls
+ hls.attachMedia(liveVid)
+ hls.on(window.Hls.Events.MEDIA_ATTACHED,()=>{hls.loadSource(src)})
+ hls.on(window.Hls.Events.MANIFEST_PARSED,()=>{
+  const p=liveVid.play()
+  if(p&&p.catch)p.catch(()=>{
+   if(liveView){$('liveState').hidden=false;$('liveState').textContent='▶ Chạm vào đây để bắt đầu phát trực tiếp'}
+  })
+ })
+ hls.on(window.Hls.Events.ERROR,(_,ev)=>{
+  if(!ev.fatal||!liveView||hlsInst!==hls)return
+  if(ev.type===window.Hls.ErrorTypes.MEDIA_ERROR){
+   hls.recoverMediaError()
+   return
+  }
+  if(ev.type===window.Hls.ErrorTypes.NETWORK_ERROR){
+   hls.startLoad()
+   return
+  }
+  if(liveQual==='3k'){
+   liveQual='360p'
+   $('liveQual').textContent='360p Nhẹ'
+   toast('Thiết bị không giải mã được 3K HEVC, đã chuyển sang 360p mượt.')
+   startLiveHlsJs()
+  }else{
+   startLiveMse()
+  }
+ })
+}
+
 async function startLiveMse(){
  stopLiveStream(false)
  liveFast=false;liveUsingHls=false
  $('liveFast').classList.remove('active')
  liveImg.hidden=true;liveVid.hidden=false
  $('liveState').hidden=false
- $('liveState').textContent='Đang mở luồng trực tiếp độ trễ thấp (20fps)…'
+ $('liveState').textContent='Đang mở luồng trực tiếp mượt (20fps)…'
  const ms=new MediaSource()
  liveBlobUrl=URL.createObjectURL(ms)
  liveVid.src=liveBlobUrl
@@ -135,19 +188,30 @@ async function startLiveMse(){
   if(ms.readyState!=='open')await new Promise((ok,no)=>{ms.addEventListener('sourceopen',ok,{once:true});ac.signal.addEventListener('abort',no,{once:true})})
   const reader=res.body.getReader()
   let init=new Uint8Array(0),sb=null;const q=[]
+  const concatChunks=arr=>{
+   if(arr.length===1)return arr[0]
+   let len=0;for(const a of arr)len+=a.length
+   const out=new Uint8Array(len);let off=0
+   for(const a of arr){out.set(a,off);off+=a.length}
+   return out
+  }
   const pump=()=>{
    if(!sb||sb.updating||!q.length||ms.readyState!=='open')return
    try{
-    if(liveVid.buffered.length&&liveVid.buffered.end(0)-liveVid.buffered.start(0)>16&&liveVid.currentTime-liveVid.buffered.start(0)>7){sb.remove(0,liveVid.currentTime-3);return}
-    sb.appendBuffer(q.shift())
+    if(liveVid.buffered.length&&liveVid.buffered.end(0)-liveVid.buffered.start(0)>20&&liveVid.currentTime-liveVid.buffered.start(0)>9){sb.remove(0,liveVid.currentTime-4);return}
+    const batch=concatChunks(q.splice(0,q.length))
+    sb.appendBuffer(batch)
    }catch{}
   }
   liveChase=setInterval(()=>{
    if(document.hidden||!liveVid.buffered.length)return
    const end=liveVid.buffered.end(liveVid.buffered.length-1)
-   if(end-liveVid.currentTime>1.2)liveVid.currentTime=Math.max(0,end-0.2)
+   const lag=end-liveVid.currentTime
+   if(lag>7){liveVid.currentTime=Math.max(0,end-1.5);liveVid.playbackRate=1}
+   else if(lag>2.2)liveVid.playbackRate=1.06
+   else if(lag<1.3)liveVid.playbackRate=1
    if(liveVid.paused)liveVid.play().catch(()=>{})
-  },1200)
+  },1500)
   while(!ac.signal.aborted){
    const {done,value}=await reader.read()
    if(done)break
@@ -158,13 +222,12 @@ async function startLiveMse(){
     sb.addEventListener('updateend',()=>{pump();if(liveVid.paused&&liveVid.buffered.length)liveVid.play().catch(()=>{})})
     q.push(init);init=null;pump();liveVid.play().catch(()=>{})
    }else{
-    if(q.length>35)q.splice(0,q.length-10)
     q.push(value);pump()
    }
   }
  }catch{
   if(!ac.signal.aborted){
-   if(liveVid.canPlayType('application/vnd.apple.mpegurl'))startLiveHls()
+   if(isApple&&liveVid.canPlayType('application/vnd.apple.mpegurl'))startLiveHls()
    else startLiveMjpeg()
   }
  }
@@ -182,30 +245,39 @@ function startLiveMuxAudio(){
  liveVid.play().catch(()=>{})
 }
 
+function supportsHevcMse(){
+ if(isApple)return true
+ if(!window.MediaSource?.isTypeSupported)return false
+ return MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L120.90"')
+  || MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.6.L120.90"')
+}
+
 async function startLivePlayback(){
  if(!liveView)return
  if(!liveOrigin||!activeAuthKey()){
   $('liveState').hidden=false
-  $('liveState').textContent='Đang tìm kết nối trực tiếp từ điện thoại Realme…'
+  $('liveState').textContent='Đang tìm kết nối trực tiếp từ máy chủ camera…'
   await discoverLiveOrigin()
  }
  if(!liveOrigin||!activeAuthKey()){
   $('liveState').hidden=false
   $('liveState').textContent=(!deviceKey&&!accessToken)
    ?'Chạm vào đây để đăng nhập Google hoặc ghép QR 1 lần để xem trực tiếp.'
-   :'Chưa thấy máy Realme trực tuyến. Kiểm tra Wi-Fi máy Realme rồi bấm Tải lại.'
+   :'Chưa thấy máy chủ camera trực tuyến. Kiểm tra Wi-Fi máy OPPO rồi bấm Tải lại.'
   return
  }
  if(liveFast)return startLiveMjpeg()
- if(isApple||liveQual==='3k'){
+ if(isApple){
   if(liveVid.canPlayType('application/vnd.apple.mpegurl'))return startLiveHls()
  }
- if(!liveVid.muted){
-  if(liveVid.canPlayType('application/vnd.apple.mpegurl'))return startLiveHls()
-  return startLiveMuxAudio()
+ if(liveQual==='3k'&&!supportsHevcMse()){
+  liveQual='360p'
+  $('liveQual').textContent='360p Nhẹ'
+  toast('Trình duyệt trên máy này chưa hỗ trợ 3K HEVC — giữ 360p để xem mượt nhất.')
  }
+ if(window.Hls?.isSupported?.())return startLiveHlsJs()
+ if(!liveVid.muted)return startLiveMuxAudio()
  if(window.MediaSource&&liveQual==='360p')return startLiveMse()
- if(liveVid.canPlayType('application/vnd.apple.mpegurl'))return startLiveHls()
  startLiveMjpeg()
 }
 
