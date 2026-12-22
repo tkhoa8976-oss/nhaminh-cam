@@ -826,6 +826,7 @@ $('installApp').onclick=async()=>{
 
 // ===== Private QR Pairing Mode (Apps Script read-only, Zero Login) =====
 const privateEndpoint='https://script.google.com/macros/s/AKfycbx3ZUhPINAINfy0mLhXWrnU5IijsT7fzUq-roFe63NBUt0Ltm_J6F40Ct3xO-ghmCWc/exec'
+const defaultReadKey='PifF0jebPbURWm_BIuVW7u8pWRYjbOVxs_HY6x2P6qg'
 const deviceStore='nhaminh.device.v1'
 function extractPairKey(str){
  const s=String(str||'').trim()
@@ -836,6 +837,7 @@ const fromQR=extractPairKey(location.hash)
 if(location.hash.startsWith('#pair=')) history.replaceState(null,'',location.pathname)
 let deviceKey=fromQR||''
 try{deviceKey||=localStorage.getItem(deviceStore)||''}catch{}
+if(!deviceKey&&/^[\w-]{43}$/.test(defaultReadKey))deviceKey=defaultReadKey
 let syncing=false
 
 async function privateRead(body,signal){

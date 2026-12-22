@@ -11,7 +11,7 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <title>Nhà mình · Xem lại camera</title>
-<link rel="stylesheet" href="./viewer.css?v=pair8">
+<link rel="stylesheet" href="./viewer.css?v=pair9">
 <header><div class="row wrap">
   <div class="brand"><svg viewBox="0 0 36 36" width="34" height="34" fill="none"><path fill="#b39aff" d="M3 13Q3 10 6 8L15 2Q18 0 21 2L30 8Q33 10 33 13V28Q33 34 27 34H9Q3 34 3 28Z"/><circle fill="#1b1929" cx="18" cy="19" r="9"/><circle fill="#b39aff" cx="18" cy="19" r="4.7"/><circle fill="white" cx="21" cy="16" r="1.8"/></svg>Nhà mình</div>
   <nav class="mode-nav row" aria-label="Chế độ xem">
@@ -20,7 +20,7 @@
   </nav>
   <div class="tools row">
     <button id="installApp" class="border primary-pill" hidden><i data-i="download"></i><span>Cài App</span></button>
-    <button id="googleBtn" class="border"><svg width="19" height="17" viewBox="0 0 36 32" aria-hidden="true"><path fill="#41bf83" d="M12 0h12L6 31 0 21z"/><path fill="#ffca37" d="M12 0h12l12 21H24z"/><path fill="#5795fa" d="M12 21h24l-6 10H6z"/></svg><span id="googleText">Quét QR</span></button>
+    <button id="googleBtn" class="border"><svg width="19" height="17" viewBox="0 0 36 32" aria-hidden="true"><path fill="#41bf83" d="M12 0h12L6 31 0 21z"/><path fill="#ffca37" d="M12 0h12l12 21H24z"/><path fill="#5795fa" d="M12 21h24l-6 10H6z"/></svg><span id="googleText">Drive</span></button>
     <input id="upload" type="file" accept="video/*,.mp4,.webm,.mov" multiple hidden>
     <button class="icon" data-i="settings" title="Cài đặt" id="gear"></button>
   </div>
@@ -29,7 +29,7 @@
 <main class="wrap">
   <div class="row heading">
     <div>
-      <div class="row title"><h1 id="camera">Sân trước</h1><span id="tag">Chưa ghép nối</span></div>
+      <div class="row title"><h1 id="camera">Sân trước</h1><span id="tag">Đang kết nối…</span></div>
       <div id="model">Google Drive · Bản ghi 5 phút · tự dọn sau 20 ngày</div>
     </div>
     <div class="row days">
@@ -51,9 +51,9 @@
           <div id="liveState" hidden>Đang kết nối camera trực tiếp…</div>
           <div id="gate" class="gate">
             <svg viewBox="0 0 36 36" width="54" height="54" fill="none"><path fill="#b39aff" d="M3 13Q3 10 6 8L15 2Q18 0 21 2L30 8Q33 10 33 13V28Q33 34 27 34H9Q3 34 3 28Z"/><circle fill="#1b1929" cx="18" cy="19" r="9"/><circle fill="#b39aff" cx="18" cy="19" r="4.7"/><circle fill="white" cx="21" cy="16" r="1.8"/></svg>
-            <h2 id="gateTitle">Xem lại camera Sân trước</h2>
-            <p id="gateDesc">Quét mã QR riêng <b>1 lần duy nhất</b> bằng camera điện thoại. Từ lần sau mở lại App là vào xem thẳng, không cần mật khẩu hay đăng nhập Google.</p>
-            <button id="gateLogin" class="border primary-pill big-btn">Dùng Google thay cho QR</button>
+            <h2 id="gateTitle">Camera Sân trước</h2>
+            <p id="gateDesc">Đang tải danh sách bản ghi và kết nối camera…</p>
+            <button id="gateLogin" class="border primary-pill big-btn">Thử kết nối lại</button>
             <div class="gate-links row">
               <button id="gatePasteBtn" class="link-btn">Dán liên kết QR (cho iPhone App)</button>
               <button id="gateSetup" class="link-btn">Cài đặt thiết bị</button>
@@ -148,5 +148,5 @@
 
 <div id="toast" hidden role="status"></div>
 
-<script src="./app.js?v=pair8"></script>
+<script src="./app.js?v=pair9"></script>
 </html>
