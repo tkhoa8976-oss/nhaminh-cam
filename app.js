@@ -29,7 +29,7 @@ const write=(key,val)=>{try{localStorage.setItem('nhaminh.gh.'+key,JSON.stringif
 
 const marks=new Set(read('marks',[]))
 const blobCache=new Map() // fileId -> {url, size}
-let data=[],day=[],current=null,days=[],rate=1,onlySaved=false,reverse=true,sourceMode='none',liveView=false,zoom=1,origin=0,width=1,start=0,end=1,drag=null,notice,flash,paintRaf=0
+let data=[],day=[],current=null,days=[],rate=1,listTab='hour',reverse=true,sourceMode='none',liveView=false,zoom=1,origin=0,width=1,start=0,end=1,drag=null,notice,flash,paintRaf=0
 let pendingSeek=null,prefetchingId=''
 let accessToken='',tokenExpiresAt=0,tokenClient=null,loadAbort=null,folderIdCache='',lastSig=''
 
@@ -95,7 +95,6 @@ function loadItems(items,index){
  }
  data=items.sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at)
  days=[...new Set(data.map(x=>x.date))]
- onlySaved=false
  $('gate').hidden=true
  $('camera').textContent=sourceMode==='local'?'Video trên máy':'Sân trước'
  $('model').textContent=sourceMode==='local'?'Phát cục bộ · '+items.length+' tệp':sourceMode==='paired'?'Google Drive · Đã ghép QR · tự dọn 20 ngày':'Google Drive · '+(read('folder','Ranger 2 - Camera'))
@@ -116,9 +115,41 @@ function pickDay(item){
 function renderList(){
  const list=$('list'),scroll=list.scrollTop
  list.replaceChildren()
- const visible=day.filter(c=>!onlySaved||marks.has(c.id))
+ $('byHour').classList.toggle('active',listTab==='hour')
+ $('all').classList.toggle('active',listTab==='all')
+ $('saved').classList.toggle('active',listTab==='saved')
+ if(listTab==='hour'){
+  const groups=new Map()
+  for(const c of day){
+   const hr=Math.floor(c.at/3600)%24
+   if(!groups.has(hr))groups.set(hr,{hr,clips:[],totalSec:0,totalSize:0})
+   const g=groups.get(hr)
+   g.clips.push(c);g.totalSec+=c.seconds;g.totalSize+=c.size||0
+  }
+  const rows=[...groups.values()].sort((a,b)=>reverse?b.hr-a.hr:a.hr-b.hr)
+  $('count').textContent=rows.length+' giờ'
+  for(const g of rows){
+   const activeIdx=g.clips.indexOf(current)
+   const chosen=activeIdx>=0
+   const row=document.createElement('div')
+   row.className='entry'+(chosen?' chosen':'')
+   const nextHr=(g.hr+1)%24
+   const title=`${pad(g.hr)}:00 – ${pad(nextHr)}:00`
+   const mb=g.totalSize?` · ${(g.totalSize/1e6).toFixed(0)} MB`:''
+   const sub=chosen?`Đang chọn · đoạn ${activeIdx+1}/${g.clips.length} (${hh(current.at)})`:`${g.clips.length} đoạn · ${duration(g.totalSec)}${mb}`
+   row.innerHTML='<button class="clip"><span class="hour-badge"><strong>'+pad(g.hr)+'h</strong><span>'+duration(g.totalSec)+'</span></span><span><strong>'+title+'</strong><small>'+sub+'</small></span></button>'
+   const btn=row.querySelector('button')
+   btn.title=`Phát liên tục khung giờ ${title} (${g.clips.length} đoạn)`
+   btn.onclick=()=>{if(liveView)showLiveSheet(false);choose(g.clips[0],0,true)}
+   list.append(row)
+  }
+  if(!rows.length)list.innerHTML='<p>Chưa có bản ghi nào trong ngày này.</p>'
+  list.scrollTop=scroll
+  state()
+  return
+ }
+ const visible=day.filter(c=>listTab!=='saved'||marks.has(c.id))
  $('count').textContent=visible.length
- $('all').classList.toggle('active',!onlySaved);$('saved').classList.toggle('active',onlySaved)
  if(reverse)visible.reverse()
  for(const c of visible){
   const row=document.createElement('div'),chosen=c===current
@@ -144,7 +175,16 @@ function renderList(){
 function state(){
  icon($('play'),v.paused?'play':'pause',v.paused?'Phát':'Tạm dừng')
  const label=document.querySelector('.chosen small')
- if(label&&current)label.textContent=v.ended?'Đã xem':v.paused?'Đang chọn':'Đang phát'
+ if(label&&current){
+  if(listTab==='hour'){
+   const hr=Math.floor(current.at/3600)%24
+   const inHr=day.filter(c=>Math.floor(c.at/3600)%24===hr)
+   const idx=inHr.indexOf(current)+1
+   label.textContent=(v.ended?'Đã xem':v.paused?'Đang chọn':'Đang phát')+` · đoạn ${idx}/${inHr.length} (${hh(current.at)})`
+  }else{
+   label.textContent=v.ended?'Đã xem':v.paused?'Đang chọn':'Đang phát'
+  }
+ }
 }
 function run(){v.play().catch(e=>{if(e.name!=='AbortError')state()})}
 
@@ -345,7 +385,9 @@ $('prev').onclick=()=>choose(day[day.indexOf(current)-1],0,true)
 $('next').onclick=()=>choose(day[day.indexOf(current)+1],0,true)
 $('back').onclick=()=>skip(-10);$('ahead').onclick=()=>skip(10)
 $('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if($('player').requestFullscreen)await $('player').requestFullscreen();else v.webkitEnterFullscreen()}catch{toast('Thiết bị không hỗ trợ toàn màn hình')}}
-$('all').onclick=()=>{onlySaved=false;renderList()};$('saved').onclick=()=>{onlySaved=true;renderList()}
+$('byHour').onclick=()=>{listTab='hour';renderList()}
+$('all').onclick=()=>{listTab='all';renderList()}
+$('saved').onclick=()=>{listTab='saved';renderList()}
 $('sort').onclick=()=>{reverse=!reverse;$('sort').style.transform=reverse?'':'scaleY(-1)';$('sort').title=reverse?'Mới nhất trước':'Cũ nhất trước';renderList();$('list').scrollTop=0}
 $('prevDay').onclick=()=>pickDay(data.find(c=>c.date===days[days.indexOf(current.date)-1]))
 $('nextDay').onclick=()=>pickDay(data.find(c=>c.date===days[days.indexOf(current.date)+1]))
