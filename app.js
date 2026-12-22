@@ -29,9 +29,14 @@ const write=(key,val)=>{try{localStorage.setItem('nhaminh.gh.'+key,JSON.stringif
 
 const marks=new Set(read('marks',[]))
 const blobCache=new Map() // fileId -> {url, size}
+const BEACON_NAME='Ranger2-20990101-000000-1s.mp4'
 let data=[],day=[],current=null,days=[],rate=1,listTab='hour',reverse=true,sourceMode='none',liveView=false,zoom=1,origin=0,width=1,start=0,end=1,drag=null,notice,flash,paintRaf=0
 let pendingSeek=null,prefetchingId=''
 let accessToken='',tokenExpiresAt=0,tokenClient=null,loadAbort=null,folderIdCache='',lastSig=''
+let liveOrigin=read('liveOrigin',''),mergedHours=[]
+let liveQual='360p',liveFast=false,liveCtrl=null,liveChase=null,liveBlobUrl=null,liveUsingHls=false
+const liveVid=$('liveVid'),liveImg=$('liveImg')
+const isApple=/iPhone|iPad|iPod/i.test(navigator.userAgent)||(!window.MediaSource&&liveVid.canPlayType('application/vnd.apple.mpegurl'))
 
 const DRIVE_API='https://www.googleapis.com/drive/v3'
 const SCOPE='https://www.googleapis.com/auth/drive.file'
@@ -57,68 +62,219 @@ function pop(container,values,active,display,act){
  }
 }
 
-const REALME_LAN_HOST=read('lanHost','192.168.1.55:8766')
-const tsHash=/^#ts=(100\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d{2,5})?)$/.exec(location.hash)
-if(tsHash){
- write('tsHost',tsHash[1].includes(':')?tsHash[1]:tsHash[1]+':8766')
- history.replaceState(null,'',location.pathname)
+function keyParam(){return deviceKey?encodeURIComponent(deviceKey):''}
+function liveApiUrl(path,extra=''){
+ if(!liveOrigin)return ''
+ const sep=path.includes('?')?'&':'?'
+ return liveOrigin+path+(keyParam()?`${sep}k=${keyParam()}`:'')+(extra?((keyParam()||path.includes('?'))?'&':'?')+extra:'')
 }
-function getTsHost(){return read('tsHost','')}
-function renderLiveSheetState(){
- const ts=getTsHost()
- $('autoLiveWrap').hidden=!ts
- $('autoOpenLive').checked=Boolean(read('autoLive',false))
- $('openTailscaleLive').textContent=ts?`▶ Xem 4G/5G (${ts.split(':')[0]})`:'▶ Xem 4G/5G (Tailscale)'
- $('editTsIp').textContent=ts?'Đổi IP Tailscale':'Nhập IP Tailscale 4G/5G'
-}
-function showLiveSheet(on){
- if(on&&getTsHost()&&read('autoLive',false)){
-  location.href='http://'+getTsHost()+'/'
-  return
- }
- liveView=on
- $('tabLive').classList.toggle('active',on)
- $('tabReplay').classList.toggle('active',!on)
- $('liveSheet').hidden=!on
- if(on){
-  v.pause()
-  $('gate').hidden=true
-  $('loading').hidden=true
-  renderLiveSheetState()
- }else if(!current&&!data.length){
-  $('gate').hidden=false
+
+function stopLiveStream(notifyServer=true){
+ if(liveCtrl){try{liveCtrl.abort()}catch{};liveCtrl=null}
+ if(liveChase){clearInterval(liveChase);liveChase=null}
+ liveVid.pause();liveVid.removeAttribute('src');liveVid.load()
+ liveImg.hidden=true;liveImg.removeAttribute('src')
+ if(liveBlobUrl){URL.revokeObjectURL(liveBlobUrl);liveBlobUrl=null}
+ if(notifyServer&&liveOrigin&&deviceKey){
+  fetch(liveApiUrl('/stop'),{method:'POST',keepalive:true,mode:'cors'}).catch(()=>{})
  }
 }
 
-$('tabLive').onclick=()=>showLiveSheet(true)
-$('tabReplay').onclick=()=>{showLiveSheet(false);if(deviceKey)syncPrivate();else if(accessToken)syncDrive(false)}
-$('backToReplay').onclick=()=>showLiveSheet(false)
-$('openLanLive').onclick=()=>{location.href='http://'+REALME_LAN_HOST+'/'}
-$('openTailscaleLive').onclick=()=>{
- const ts=getTsHost()
- if(ts){location.href='http://'+ts+'/';return}
- $('tsForm').hidden=false
- $('tsIpInput').focus()
+function findAvc(buf){
+ for(let i=0;i<=buf.length-8;i++){
+  if(buf[i]===0x61&&buf[i+1]===0x76&&buf[i+2]===0x63&&buf[i+3]===0x43){
+   const h=n=>n.toString(16).padStart(2,'0')
+   return 'video/mp4; codecs="avc1.'+h(buf[i+5])+h(buf[i+6])+h(buf[i+7])+'"'
+  }
+ }
+ return null
 }
-$('editTsIp').onclick=()=>{
- $('tsForm').hidden=!$('tsForm').hidden
- if(!$('tsForm').hidden){
-  $('tsIpInput').value=getTsHost().replace(/:8766$/,'')
-  $('tsIpInput').focus()
+
+function startLiveMjpeg(){
+ stopLiveStream(false)
+ liveFast=true;liveUsingHls=false
+ $('liveFast').classList.add('active')
+ liveVid.hidden=true;liveImg.hidden=false
+ $('liveState').hidden=false
+ $('liveState').textContent='Đang mở luồng Siêu nhanh (8fps · không tiếng)…'
+ liveImg.onload=()=>{$('liveState').hidden=true}
+ liveImg.onerror=()=>{$('liveState').hidden=false;$('liveState').textContent='Mất kết nối luồng nhanh. Bấm Tải lại.'}
+ liveImg.src=liveApiUrl('/live.mjpeg','t='+Date.now())
+}
+
+function startLiveHls(){
+ stopLiveStream(false)
+ liveFast=false;liveUsingHls=true
+ $('liveFast').classList.remove('active')
+ liveImg.hidden=true;liveVid.hidden=false
+ $('liveState').hidden=false
+ $('liveState').textContent='Đang mở luồng '+(liveQual==='3k'?'3K Siêu nét':'360p')+' (có âm thanh)…'
+ liveVid.src=liveApiUrl('/hls/live.m3u8','q='+liveQual+'&t='+Date.now())
+ liveVid.load()
+ const p=liveVid.play()
+ if(p&&p.catch)p.catch(()=>{
+  if(liveView){$('liveState').hidden=false;$('liveState').textContent='▶ Chạm vào đây để bắt đầu phát trực tiếp'}
+ })
+}
+
+async function startLiveMse(){
+ stopLiveStream(false)
+ liveFast=false;liveUsingHls=false
+ $('liveFast').classList.remove('active')
+ liveImg.hidden=true;liveVid.hidden=false
+ $('liveState').hidden=false
+ $('liveState').textContent='Đang mở luồng trực tiếp độ trễ thấp (20fps)…'
+ const ms=new MediaSource()
+ liveBlobUrl=URL.createObjectURL(ms)
+ liveVid.src=liveBlobUrl
+ const ac=new AbortController();liveCtrl=ac
+ try{
+  const res=await fetch(liveApiUrl('/live.mp4','t='+Date.now()),{signal:ac.signal,cache:'no-store',mode:'cors'})
+  if(!res.ok||!res.body)throw Error('HTTP '+res.status)
+  if(ms.readyState!=='open')await new Promise((ok,no)=>{ms.addEventListener('sourceopen',ok,{once:true});ac.signal.addEventListener('abort',no,{once:true})})
+  const reader=res.body.getReader()
+  let init=new Uint8Array(0),sb=null;const q=[]
+  const pump=()=>{
+   if(!sb||sb.updating||!q.length||ms.readyState!=='open')return
+   try{
+    if(liveVid.buffered.length&&liveVid.buffered.end(0)-liveVid.buffered.start(0)>16&&liveVid.currentTime-liveVid.buffered.start(0)>7){sb.remove(0,liveVid.currentTime-3);return}
+    sb.appendBuffer(q.shift())
+   }catch{}
+  }
+  liveChase=setInterval(()=>{
+   if(document.hidden||!liveVid.buffered.length)return
+   const end=liveVid.buffered.end(liveVid.buffered.length-1)
+   if(end-liveVid.currentTime>1.2)liveVid.currentTime=Math.max(0,end-0.2)
+   if(liveVid.paused)liveVid.play().catch(()=>{})
+  },1200)
+  while(!ac.signal.aborted){
+   const {done,value}=await reader.read()
+   if(done)break
+   if(!sb){
+    const m=new Uint8Array(init.length+value.length);m.set(init);m.set(value,init.length);init=m
+    const mime=findAvc(init);if(!mime)continue
+    sb=ms.addSourceBuffer(mime);sb.mode='segments'
+    sb.addEventListener('updateend',()=>{pump();if(liveVid.paused&&liveVid.buffered.length)liveVid.play().catch(()=>{})})
+    q.push(init);init=null;pump();liveVid.play().catch(()=>{})
+   }else{
+    if(q.length>35)q.splice(0,q.length-10)
+    q.push(value);pump()
+   }
+  }
+ }catch{
+  if(!ac.signal.aborted){
+   if(liveVid.canPlayType('application/vnd.apple.mpegurl'))startLiveHls()
+   else startLiveMjpeg()
+  }
  }
 }
-$('autoOpenLive').onchange=()=>write('autoLive',$('autoOpenLive').checked)
-$('tsForm').onsubmit=e=>{
- e.preventDefault()
- const raw=$('tsIpInput').value.trim().replace(/^https?:\/\//i,'').replace(/\/.*$/,'')
- const m=/^(100\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?::(\d{2,5}))?$/.exec(raw)
- if(!m){toast('Hãy nhập đúng IP Tailscale dạng 100.x.y.z');return}
- const host=`${m[1]}:${m[2]||'8766'}`
- write('tsHost',host)
- $('tsForm').hidden=true
- renderLiveSheetState()
- location.href='http://'+host+'/'
+
+function startLiveMuxAudio(){
+ stopLiveStream(false)
+ liveFast=false;liveUsingHls=false
+ $('liveFast').classList.remove('active')
+ liveImg.hidden=true;liveVid.hidden=false
+ $('liveState').hidden=false
+ $('liveState').textContent='Đang mở luồng trực tiếp có âm thanh…'
+ liveVid.src=liveApiUrl('/live-mux.mp4','t='+Date.now())
+ liveVid.load()
+ liveVid.play().catch(()=>{})
 }
+
+async function startLivePlayback(){
+ if(!liveView)return
+ if(!liveOrigin){
+  $('liveState').hidden=false
+  $('liveState').textContent='Đang tìm kết nối trực tiếp từ điện thoại Realme…'
+  await discoverLiveOrigin()
+ }
+ if(!liveOrigin){
+  $('liveState').hidden=false
+  $('liveState').textContent='Chưa thấy máy Realme trực tuyến. Kiểm tra Wi-Fi máy Realme rồi bấm Tải lại.'
+  return
+ }
+ if(liveFast)return startLiveMjpeg()
+ if(isApple||liveQual==='3k'){
+  if(liveVid.canPlayType('application/vnd.apple.mpegurl'))return startLiveHls()
+ }
+ if(!liveVid.muted){
+  if(liveVid.canPlayType('application/vnd.apple.mpegurl'))return startLiveHls()
+  return startLiveMuxAudio()
+ }
+ if(window.MediaSource&&liveQual==='360p')return startLiveMse()
+ if(liveVid.canPlayType('application/vnd.apple.mpegurl'))return startLiveHls()
+ startLiveMjpeg()
+}
+
+function setLiveMode(on){
+ if(on===liveView&&!on)return
+ liveView=on
+ $('tabLive').classList.toggle('active',on)
+ $('tabReplay').classList.toggle('active',!on)
+ $('liveBar').hidden=!on
+ $('liveBadge').hidden=!on
+ $('replayControls').hidden=on
+ $('seek').hidden=on
+ if(on){
+  v.pause();v.hidden=true
+  $('gate').hidden=true;$('loading').hidden=true;$('error').hidden=true
+  startLivePlayback()
+ }else{
+  stopLiveStream(true)
+  liveVid.hidden=true;liveImg.hidden=true;$('liveState').hidden=true
+  v.hidden=false
+  if(!current&&!data.length)$('gate').hidden=false
+ }
+}
+
+$('liveState').onclick=()=>{
+ if(!liveView)return
+ if(liveFast){startLiveMjpeg();return}
+ liveVid.play().then(()=>{$('liveState').hidden=true}).catch(()=>startLivePlayback())
+}
+liveVid.onplaying=liveVid.onloadeddata=()=>{if(liveView)$('liveState').hidden=true}
+liveVid.ontimeupdate=()=>{if(liveView&&(liveVid.readyState>=2||liveVid.currentTime>0))$('liveState').hidden=true}
+liveVid.onerror=()=>{if(liveView){$('liveState').hidden=false;$('liveState').textContent='Luồng chậm hoặc bị gián đoạn. Bấm ⚡ Siêu nhanh để xem ngay!'}}
+
+$('liveSound').onclick=()=>{
+ if(liveFast){liveFast=false;$('liveFast').classList.remove('active')}
+ liveVid.muted=!liveVid.muted
+ $('liveSound').textContent=liveVid.muted?'🔇 Bật tiếng':'🔊 Có tiếng'
+ if(!liveUsingHls)startLivePlayback()
+ else liveVid.play().catch(()=>{})
+}
+$('liveQual').onclick=()=>{
+ liveFast=false;$('liveFast').classList.remove('active')
+ liveQual=liveQual==='360p'?'3k':'360p'
+ $('liveQual').textContent=liveQual==='3k'?'3K Siêu nét':'360p Nhẹ'
+ startLivePlayback()
+}
+$('liveFast').onclick=()=>{
+ liveFast=!liveFast
+ $('liveFast').classList.toggle('active',liveFast)
+ startLivePlayback()
+}
+$('liveReload').onclick=async()=>{
+ liveOrigin=''
+ await discoverLiveOrigin()
+ startLivePlayback()
+}
+$('liveFull').onclick=async()=>{
+ try{
+  if(document.fullscreenElement)await document.exitFullscreen()
+  else if(!liveFast&&liveVid.webkitEnterFullscreen)liveVid.webkitEnterFullscreen()
+  else await $('player').requestFullscreen()
+ }catch{toast('Thiết bị không hỗ trợ toàn màn hình')}
+}
+document.addEventListener('visibilitychange',()=>{
+ if(!liveView)return
+ if(document.hidden)stopLiveStream(true)
+ else startLivePlayback()
+})
+window.addEventListener('pagehide',()=>{if(liveView)stopLiveStream(true)})
+
+$('tabLive').onclick=()=>setLiveMode(true)
+$('tabReplay').onclick=()=>{setLiveMode(false);if(deviceKey)syncPrivate();else if(accessToken)syncDrive(false)}
 $('openImouApp').onclick=()=>{
  const ua=navigator.userAgent||''
  if(/Android/i.test(ua)){
@@ -127,7 +283,7 @@ $('openImouApp').onclick=()=>{
   location.href='imoulife://'
   setTimeout(()=>toast('Nếu chưa tự mở, hãy mở ứng dụng Imou Life trên màn hình chính.'),1200)
  }else{
-  toast('Trên máy tính ở nhà, mở http://127.0.0.1:8766/ để xem trực tiếp H.264 mượt.')
+  toast('Mở ứng dụng Imou Life trên điện thoại để xoay góc camera.')
  }
 }
 
@@ -146,15 +302,31 @@ function loadItems(items,index){
  pickDay(data.at(index))
 }
 
+function dayHoursFor(date){
+ return mergedHours.filter(h=>h.date===date).sort((a,b)=>a.hour-b.hour)
+}
+
+function activeTimeline(){
+ if(current?.isHour){
+  const dh=dayHoursFor(current.date)
+  if(dh.length)return dh
+ }
+ return day
+}
+
 function pickDay(item){
  day=data.filter(c=>c.date===item.date)
  const idx=days.indexOf(item.date)
  $('prevDay').disabled=idx===0;$('nextDay').disabled=idx===days.length-1
  $('day').textContent=dateStr(item.date)
  pop($('dayList'),[...days].reverse(),item.date,dateStr,x=>pickDay(data.find(c=>c.date===x)))
- start=day[0].at;end=Math.max(...day.map(c=>c.at+c.seconds));zoom=1
- if(sourceMode==='paired'&&current===item&&$('error').hidden){renderList();layout(item.at+v.currentTime);return}
- choose(item,0,false)
+ const dh=dayHoursFor(item.date)
+ const preferHour=listTab==='hour'&&dh.length&&!item.isHour
+ const targetItem=preferHour?dh.at(-1):item
+ const tl=targetItem.isHour?dh:day
+ start=tl[0].at;end=Math.max(...tl.map(c=>c.at+c.seconds));zoom=1
+ if(sourceMode==='paired'&&current?.name===targetItem.name&&$('error').hidden){renderList();layout(targetItem.at+v.currentTime);return}
+ choose(targetItem,0,false)
 }
 
 function renderList(){
@@ -164,6 +336,8 @@ function renderList(){
  $('all').classList.toggle('active',listTab==='all')
  $('saved').classList.toggle('active',listTab==='saved')
  if(listTab==='hour'){
+  const activeDate=current?.date||day[0]?.date||''
+  const mergedByHr=new Map(dayHoursFor(activeDate).map(h=>[h.hour,h]))
   const groups=new Map()
   for(const c of day){
    const hr=Math.floor(c.at/3600)%24
@@ -171,21 +345,31 @@ function renderList(){
    const g=groups.get(hr)
    g.clips.push(c);g.totalSec+=c.seconds;g.totalSize+=c.size||0
   }
+  for(const [hr,mh] of mergedByHr){
+   if(!groups.has(hr))groups.set(hr,{hr,clips:[],totalSec:mh.seconds,totalSize:mh.size})
+  }
   const rows=[...groups.values()].sort((a,b)=>reverse?b.hr-a.hr:a.hr-b.hr)
   $('count').textContent=rows.length+' giờ'
   for(const g of rows){
-   const activeIdx=g.clips.indexOf(current)
-   const chosen=activeIdx>=0
+   const mh=mergedByHr.get(g.hr)
+   const chosen=mh?(current?.name===mh.name):(g.clips.includes(current))
    const row=document.createElement('div')
    row.className='entry'+(chosen?' chosen':'')
    const nextHr=(g.hr+1)%24
    const title=`${pad(g.hr)}:00 – ${pad(nextHr)}:00`
-   const mb=g.totalSize?` · ${(g.totalSize/1e6).toFixed(0)} MB`:''
-   const sub=chosen?`Đang chọn · đoạn ${activeIdx+1}/${g.clips.length} (${hh(current.at)})`:`${g.clips.length} đoạn · ${duration(g.totalSec)}${mb}`
-   row.innerHTML='<button class="clip"><span class="hour-badge"><strong>'+pad(g.hr)+'h</strong><span>'+duration(g.totalSec)+'</span></span><span><strong>'+title+'</strong><small>'+sub+'</small></span></button>'
+   const durSec=mh?mh.seconds:g.totalSec
+   const sizeVal=mh?mh.size:g.totalSize
+   const mb=sizeVal?` · ${(sizeVal/1e6).toFixed(0)} MB`:''
+   const tagTxt=mh?(mh.partial?'Video gộp (đang ghi)':'Video gộp 1 tiếng'):`Đang chờ gộp (${g.clips.length} đoạn)`
+   const sub=chosen?`Đang chọn · ${duration(durSec)}${mb}`:`${tagTxt}${mb}`
+   row.innerHTML='<button class="clip"><span class="hour-badge"><strong>'+pad(g.hr)+'h</strong><span>'+duration(durSec)+'</span></span><span><strong>'+title+'</strong><small>'+sub+'</small></span></button>'
    const btn=row.querySelector('button')
-   btn.title=`Phát liên tục khung giờ ${title} (${g.clips.length} đoạn)`
-   btn.onclick=()=>{if(liveView)showLiveSheet(false);choose(g.clips[0],0,true)}
+   btn.title=mh?`Phát 1 video dài ${duration(durSec)} (${mh.name})`:`Phát khung giờ ${title}`
+   btn.onclick=()=>{
+    if(liveView)setLiveMode(false)
+    if(mh)choose(mh,0,true)
+    else if(g.clips.length)choose(g.clips[0],0,true)
+   }
    list.append(row)
   }
   if(!rows.length)list.innerHTML='<p>Chưa có bản ghi nào trong ngày này.</p>'
@@ -202,7 +386,7 @@ function renderList(){
   const mb=c.size?` · ${(c.size/1e6).toFixed(1)} MB`:''
   row.innerHTML='<button class="clip"><span class="thumb">'+svg('play')+'<em>'+duration(c.seconds)+'</em></span><span><strong>'+hh(c.at)+'</strong><small>'+(chosen?'Đang chọn':'đến '+hh(c.at+c.seconds)+mb)+'</small></span></button><button class="icon star"></button>'
   const [clip,star]=row.querySelectorAll('button')
-  clip.title=c.name;clip.onclick=()=>{if(liveView)showLiveSheet(false);choose(c,0,true)}
+  clip.title=c.name;clip.onclick=()=>{if(liveView)setLiveMode(false);choose(c,0,true)}
   const marked=marks.has(c.id)
   star.classList.toggle('on',marked);icon(star,'mark',marked?'Bỏ lưu':'Đánh dấu')
   star.setAttribute('aria-pressed',marked)
@@ -221,7 +405,10 @@ function state(){
  icon($('play'),v.paused?'play':'pause',v.paused?'Phát':'Tạm dừng')
  const label=document.querySelector('.chosen small')
  if(label&&current){
-  if(listTab==='hour'){
+  if(current.isHour){
+   const mb=current.size?` · ${(current.size/1e6).toFixed(0)} MB`:''
+   label.textContent=(v.ended?'Đã xem':v.paused?'Đang chọn':'Đang phát')+` · ${duration(current.seconds)}${mb}`
+  }else if(listTab==='hour'){
    const hr=Math.floor(current.at/3600)%24
    const inHr=day.filter(c=>Math.floor(c.at/3600)%24===hr)
    const idx=inHr.indexOf(current)+1
@@ -289,7 +476,7 @@ async function fetchDriveClipBlob(c,silentPrefetch=false){
 }
 
 function maybePrefetchNext(){
- if(!current||!$('auto').checked||navigator.connection?.saveData)return
+ if(!current||current.isHour||!$('auto').checked||navigator.connection?.saveData)return
  if(!Number.isFinite(v.duration)||v.duration<=0||v.currentTime/v.duration<0.7)return
  const next=day[day.indexOf(current)+1]
  if(!next||!next.fileId||blobCache.has(next.fileId)||prefetchingId===next.fileId)return
@@ -300,27 +487,31 @@ function maybePrefetchNext(){
 
 async function choose(c,t=0,play=!v.paused){
  if(!c)return
- if(liveView)showLiveSheet(false)
+ if(liveView)setLiveMode(false)
  const change=c!==current||!$('error').hidden
  const targetSec=clamp(t,0,c.seconds)
  if(change){
   v.pause();current=c;pendingSeek=targetSec
+  const tl=activeTimeline()
+  if(tl.length){start=tl[0].at;end=Math.max(...tl.map(x=>x.at+x.seconds))}
   $('error').hidden=true
-  $('tag').hidden=!c.name.startsWith('DEMO-')
+  $('tag').hidden=!c.name.startsWith('DEMO-')&&!c.isHour
   if(c.name.startsWith('DEMO-'))$('tag').textContent='Bản mẫu'
-  $('info').textContent=c.name+(c.size?` · ${(c.size/1e6).toFixed(2)} MB`:'')
+  else if(c.isHour)$('tag').textContent=c.partial?'Gộp giờ (đang ghi)':'Gộp 1 tiếng'
+  $('info').textContent=c.name+(c.size?` · ${(c.size/1e6).toFixed(2)} MB`:'')+(c.isHour?` · Video dài ${duration(c.seconds)}`:'')
   $('seek').max=c.seconds
-  $('prev').disabled=c===day[0];$('next').disabled=c===day.at(-1)
+  const curIdx=tl.indexOf(c)
+  $('prev').disabled=curIdx<=0;$('next').disabled=curIdx<0||curIdx>=tl.length-1
   renderList()
   const row=document.querySelector('.chosen'),list=$('list')
   if(row){const y=row.getBoundingClientRect().top-list.getBoundingClientRect().top
    if(y<0||y+row.offsetHeight>list.clientHeight)list.scrollTop+=y-list.clientHeight/2+row.offsetHeight/2}
   try{
-   const srcUrl=sourceMode==='drive'||sourceMode==='paired'?await fetchDriveClipBlob(c,false):c.url
+   const srcUrl=c.isHour?c.url:(sourceMode==='drive'||sourceMode==='paired'?await fetchDriveClipBlob(c,false):c.url)
    if(current!==c)return
    $('loading').hidden=true
    v.src=srcUrl;v.playbackRate=rate
-   $('download').href=srcUrl;$('download').download=c.name
+   $('download').href=c.dlUrl||srcUrl;$('download').download=c.name
   }catch(e){
    if(e.name==='AbortError'||current!==c)return
    $('loading').hidden=true
@@ -337,13 +528,14 @@ async function choose(c,t=0,play=!v.paused){
 }
 
 function layout(now){
- if(!day.length)return
+ const tl=activeTimeline()
+ if(!tl.length)return
  const track=$('track')
  width=Math.max(1,(end-start)/zoom);origin=clamp(now-width/2,start,Math.max(start,end-width))
  $('span').textContent=width>=60?+(width/60).toFixed(1)+' phút':Math.max(1,Math.round(width))+' giây'
  $('less').disabled=zoom===1;$('more').disabled=width<=15
  let bars='',ticks=''
- for(const c of day){
+ for(const c of tl){
   const x=100*(c.at-origin)/width,w=100*c.seconds/width
   if(x+w>0&&x<100)bars+='<div class="'+(current===c?'current':'')+'" style="left:'+x+'%;width:'+Math.max(.35,w)+'%"></div>'
  }
@@ -376,16 +568,19 @@ function paint(now){
 function schedulePaint(now){if(paintRaf)return;paintRaf=requestAnimationFrame(()=>{paintRaf=0;paint(now)})}
 
 function jump(now,play){
- if(!day.length)return
- const target=day.find(c=>c.at<=now&&now<c.at+c.seconds) || day.find(c=>c.at>now) || day.at(-1)
+ const tl=activeTimeline()
+ if(!tl.length)return
+ const target=tl.find(c=>c.at<=now&&now<c.at+c.seconds) || tl.find(c=>c.at>now) || tl.at(-1)
  choose(target,clamp(now-target.at,0,target.seconds),play)
 }
 function skip(delta){
  if(!current)return
- let idx=day.indexOf(current),t=(pendingSeek!==null&&v.readyState<1?pendingSeek:v.currentTime)+delta
- while(t<0&&idx>0)t+=day[--idx].seconds
- while(t>=day[idx].seconds&&idx<day.length-1)t-=day[idx++].seconds
- choose(day[idx],clamp(t,0,day[idx].seconds))
+ const tl=activeTimeline()
+ let idx=tl.indexOf(current),t=(pendingSeek!==null&&v.readyState<1?pendingSeek:v.currentTime)+delta
+ if(idx<0)return
+ while(t<0&&idx>0)t+=tl[--idx].seconds
+ while(t>=tl[idx].seconds&&idx<tl.length-1)t-=tl[idx++].seconds
+ choose(tl[idx],clamp(t,0,tl[idx].seconds))
 }
 function resize(z){if(!current)return;zoom=z;layout(current.at+v.currentTime);paint()}
 
@@ -404,7 +599,8 @@ v.ontimeupdate=()=>{schedulePaint();maybePrefetchNext()}
 v.onerror=()=>{if(current)$('error').hidden=false}
 v.onended=()=>{
  if(!current)return
- const next=day[day.indexOf(current)+1]
+ const tl=activeTimeline()
+ const next=tl[tl.indexOf(current)+1]
  if($('loop').checked)choose(current,0,true)
  else if($('auto').checked&&next)choose(next,0,true)
  else state()
@@ -414,7 +610,8 @@ v.addEventListener('loadedmetadata',()=>{
  if(Number.isFinite(v.duration)&&v.duration>0){
   if(Math.abs(v.duration-current.seconds)>=.5){
    current.seconds=v.duration;$('seek').max=v.duration
-   end=Math.max(...day.map(c=>c.at+c.seconds));renderList();resize(zoom)
+   const tl=activeTimeline()
+   end=Math.max(...tl.map(c=>c.at+c.seconds));renderList();resize(zoom)
   }
   if(pendingSeek!==null){
    const s=clamp(pendingSeek,0,v.duration)
@@ -426,8 +623,8 @@ v.addEventListener('loadedmetadata',()=>{
 })
 v.muted=true
 $('sound').onclick=()=>{v.muted=!v.muted;icon($('sound'),v.muted?'mute':'volume',v.muted?'Bật âm thanh':'Tắt âm thanh')}
-$('prev').onclick=()=>choose(day[day.indexOf(current)-1],0,true)
-$('next').onclick=()=>choose(day[day.indexOf(current)+1],0,true)
+$('prev').onclick=()=>{const tl=activeTimeline();choose(tl[tl.indexOf(current)-1],0,true)}
+$('next').onclick=()=>{const tl=activeTimeline();choose(tl[tl.indexOf(current)+1],0,true)}
 $('back').onclick=()=>skip(-10);$('ahead').onclick=()=>skip(10)
 $('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if($('player').requestFullscreen)await $('player').requestFullscreen();else v.webkitEnterFullscreen()}catch{toast('Thiết bị không hỗ trợ toàn màn hình')}}
 $('byHour').onclick=()=>{listTab='hour';renderList()}
@@ -643,6 +840,43 @@ async function decodeBase64Mp4(b64,expectedSize){
  }
 }
 
+async function discoverLiveOrigin(){
+ if(!deviceKey)return ''
+ try{
+  const r=await privateRead({op:'play',name:BEACON_NAME},AbortSignal.timeout(15000))
+  const parsed=JSON.parse(atob(r.video))
+  if(parsed&&typeof parsed.live==='string'&&parsed.live.startsWith('https://')){
+   liveOrigin=parsed.live.replace(/\/+$/,'')
+   write('liveOrigin',liveOrigin)
+   return liveOrigin
+  }
+ }catch{}
+ return liveOrigin
+}
+
+async function fetchMergedHours(){
+ if(!liveOrigin||!deviceKey)return []
+ try{
+  const res=await fetch(liveApiUrl('/api/hours'),{mode:'cors',cache:'no-store',signal:AbortSignal.timeout(12000)})
+  if(!res.ok)return mergedHours
+  const d=await res.json()
+  mergedHours=(d.hours||[]).map(h=>({
+   isHour:true,
+   name:h.name,
+   date:h.date,
+   hour:Number(h.hour),
+   at:Number(h.hour)*3600,
+   seconds:Number(h.seconds)||3600,
+   size:Number(h.size)||0,
+   partial:Boolean(h.partial),
+   url:liveApiUrl('/api/hour/'+encodeURIComponent(h.name)),
+   dlUrl:liveApiUrl('/api/hour/'+encodeURIComponent(h.name),'dl=1'),
+   id:'hour|'+h.name
+  }))
+  return mergedHours
+ }catch{return mergedHours}
+}
+
 async function syncPrivate(silent=false){
  if(syncing)return
  syncing=true
@@ -654,13 +888,26 @@ async function syncPrivate(silent=false){
   $('forgetDevice').hidden=false
   $('googleText').textContent='Đã ghép nối'
   $('googleBtn').classList.add('connected')
-  if(!files.length)throw Error('Đã kết nối. Chưa có clip mới, hãy thử lại sau.')
-  const items=files.map(([name,size])=>entry(name,'',Number(name.match(/-(\d+)s\.mp4$/)[1]),Date.UTC(+name.slice(8,12),+name.slice(12,14)-1,+name.slice(14,16)),name,size)).sort((a,b)=>a.name.localeCompare(b.name))
-  const sig=items.map(i=>i.name).join('|')
+  const hasBeacon=files.some(([name])=>name===BEACON_NAME)
+  const videoFiles=files.filter(([name])=>name!==BEACON_NAME&&!name.startsWith('Ranger2-2099'))
+  if(hasBeacon){
+   await discoverLiveOrigin()
+   await fetchMergedHours()
+  }
+  if(!videoFiles.length&&!mergedHours.length)throw Error('Đã kết nối. Chưa có clip mới, hãy thử lại sau.')
+  const items=videoFiles.map(([name,size])=>entry(name,'',Number(name.match(/-(\d+)s\.mp4$/)[1]),Date.UTC(+name.slice(8,12),+name.slice(12,14)-1,+name.slice(14,16)),name,size)).sort((a,b)=>a.name.localeCompare(b.name))
+  const sig=items.map(i=>i.name).join('|')+'||'+mergedHours.map(h=>h.name).join('|')
   if(silent&&sig===lastSig)return
   lastSig=sig
   sourceMode='paired'
   const i=items.findIndex(x=>x.name===current?.name)
+  if(current?.isHour){
+   const keepH=mergedHours.find(h=>h.name===current.name)
+   data=items.sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at)
+   days=[...new Set([...data.map(x=>x.date),...mergedHours.map(x=>x.date)])].sort()
+   day=data.filter(c=>c.date===current.date)
+   if(keepH){renderList();return}
+  }
   if(i>=0 && current?.fileId===items[i].fileId && $('error').hidden){
    items[i]=current
    const position=v.currentTime
@@ -668,7 +915,7 @@ async function syncPrivate(silent=false){
    v.currentTime=position
    paint(current.at+position)
   }else loadItems(items,i)
-  if(!silent)toast(`Đã cập nhật ${items.length} bản ghi`)
+  if(!silent)toast(`Đã cập nhật ${mergedHours.length?mergedHours.length+' video gộp 1h · ':''}${items.length} đoạn`)
  }catch(e){
   const msg=e.name==='TypeError'?'Không kết nối được dịch vụ. Hãy kiểm tra mạng và thử lại.':e.message
   if(!silent){$('gateDesc').textContent=msg;toast(msg)}

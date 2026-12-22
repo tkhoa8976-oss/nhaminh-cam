@@ -11,7 +11,7 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <title>Nhà mình · Xem lại camera</title>
-<link rel="stylesheet" href="./viewer.css?v=pair6">
+<link rel="stylesheet" href="./viewer.css?v=pair7">
 <header><div class="row wrap">
   <div class="brand"><svg viewBox="0 0 36 36" width="34" height="34" fill="none"><path fill="#b39aff" d="M3 13Q3 10 6 8L15 2Q18 0 21 2L30 8Q33 10 33 13V28Q33 34 27 34H9Q3 34 3 28Z"/><circle fill="#1b1929" cx="18" cy="19" r="9"/><circle fill="#b39aff" cx="18" cy="19" r="4.7"/><circle fill="white" cx="21" cy="16" r="1.8"/></svg>Nhà mình</div>
   <nav class="mode-nav row" aria-label="Chế độ xem">
@@ -44,26 +44,11 @@
     <div id="deck">
       <section id="player">
         <div class="screen">
-          <video id="v" playsinline preload="metadata" aria-label="Video đang chọn"></video>
-          <div id="liveSheet" class="gate" hidden>
-            <span class="live-pill"><i></i>TRỰC TIẾP QUA REALME · 0 ĐỒNG</span>
-            <h2>Xem trực tiếp Camera Sân trước</h2>
-            <p id="liveDesc">Ở nhà dùng <b>Wi-Fi nhà</b> (không cần cài thêm gì). Khi ra ngoài dùng <b>4G/5G</b> hãy bật công tắc app <b>Tailscale</b> trên iPhone trước khi bấm.</p>
-            <div class="gate-actions row">
-              <button id="openLanLive" class="border primary-pill big-btn">▶ Xem Wi-Fi nhà</button>
-              <button id="openTailscaleLive" class="border big-btn">▶ Xem 4G/5G (Tailscale)</button>
-            </div>
-            <form id="tsForm" class="paste-pair" hidden autocomplete="off">
-              <input id="tsIpInput" type="text" inputmode="decimal" placeholder="IP Tailscale Realme (ví dụ 100.x.y.z)">
-              <button type="submit" class="border primary-pill">Lưu &amp; Mở</button>
-            </form>
-            <label id="autoLiveWrap" class="auto-live-chk" hidden><input type="checkbox" id="autoOpenLive"> Lần sau bấm Trực tiếp là mở thẳng luôn</label>
-            <div class="gate-links row">
-              <button id="editTsIp" class="link-btn">Cài IP Tailscale 4G/5G</button>
-              <button id="openImouApp" class="link-btn">Mở Imou Life (xoay cam)</button>
-              <button id="backToReplay" class="link-btn">← Quay lại bản ghi</button>
-            </div>
-          </div>
+          <video id="v" playsinline webkit-playsinline preload="metadata" aria-label="Video đang chọn"></video>
+          <video id="liveVid" playsinline webkit-playsinline autoplay muted controls hidden aria-label="Camera trực tiếp"></video>
+          <img id="liveImg" alt="Camera trực tiếp" hidden>
+          <div id="liveBadge" hidden><i></i>TRỰC TIẾP</div>
+          <div id="liveState" hidden>Đang kết nối camera trực tiếp…</div>
           <div id="gate" class="gate">
             <svg viewBox="0 0 36 36" width="54" height="54" fill="none"><path fill="#b39aff" d="M3 13Q3 10 6 8L15 2Q18 0 21 2L30 8Q33 10 33 13V28Q33 34 27 34H9Q3 34 3 28Z"/><circle fill="#1b1929" cx="18" cy="19" r="9"/><circle fill="#b39aff" cx="18" cy="19" r="4.7"/><circle fill="white" cx="21" cy="16" r="1.8"/></svg>
             <h2 id="gateTitle">Xem lại camera Sân trước</h2>
@@ -81,6 +66,18 @@
           <div id="loading" hidden>Đang tải bản ghi…</div>
           <div id="error" hidden>Trình duyệt không phát được tệp này. Hãy thử MP4 H.264 hoặc bấm tải xuống.</div>
           <span id="feedback" hidden></span>
+        </div>
+        <div id="liveBar" class="controls live-bar row" hidden>
+          <div class="row live-grp">
+            <button id="liveSound" class="border sm">🔇 Bật tiếng</button>
+            <button id="liveQual" class="border sm">360p Nhẹ</button>
+            <button id="liveFast" class="border sm">⚡ Siêu nhanh</button>
+          </div>
+          <div class="row live-grp">
+            <button id="liveReload" class="border sm">Tải lại</button>
+            <button id="openImouApp" class="border sm">Imou</button>
+            <button id="liveFull" class="icon" data-i="full" title="Toàn màn hình"></button>
+          </div>
         </div>
         <div id="replayControls" class="controls row">
           <div class="row">
@@ -151,5 +148,5 @@
 
 <div id="toast" hidden role="status"></div>
 
-<script src="./app.js?v=pair6"></script>
+<script src="./app.js?v=pair7"></script>
 </html>
