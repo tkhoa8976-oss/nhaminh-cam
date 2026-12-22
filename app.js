@@ -57,7 +57,25 @@ function pop(container,values,active,display,act){
  }
 }
 
+const REALME_LAN_HOST=read('lanHost','192.168.1.55:8766')
+const tsHash=/^#ts=(100\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d{2,5})?)$/.exec(location.hash)
+if(tsHash){
+ write('tsHost',tsHash[1].includes(':')?tsHash[1]:tsHash[1]+':8766')
+ history.replaceState(null,'',location.pathname)
+}
+function getTsHost(){return read('tsHost','')}
+function renderLiveSheetState(){
+ const ts=getTsHost()
+ $('autoLiveWrap').hidden=!ts
+ $('autoOpenLive').checked=Boolean(read('autoLive',false))
+ $('openTailscaleLive').textContent=ts?`▶ Xem 4G/5G (${ts.split(':')[0]})`:'▶ Xem 4G/5G (Tailscale)'
+ $('editTsIp').textContent=ts?'Đổi IP Tailscale':'Nhập IP Tailscale 4G/5G'
+}
 function showLiveSheet(on){
+ if(on&&getTsHost()&&read('autoLive',false)){
+  location.href='http://'+getTsHost()+'/'
+  return
+ }
  liveView=on
  $('tabLive').classList.toggle('active',on)
  $('tabReplay').classList.toggle('active',!on)
@@ -66,6 +84,7 @@ function showLiveSheet(on){
   v.pause()
   $('gate').hidden=true
   $('loading').hidden=true
+  renderLiveSheetState()
  }else if(!current&&!data.length){
   $('gate').hidden=false
  }
@@ -74,6 +93,32 @@ function showLiveSheet(on){
 $('tabLive').onclick=()=>showLiveSheet(true)
 $('tabReplay').onclick=()=>{showLiveSheet(false);if(deviceKey)syncPrivate();else if(accessToken)syncDrive(false)}
 $('backToReplay').onclick=()=>showLiveSheet(false)
+$('openLanLive').onclick=()=>{location.href='http://'+REALME_LAN_HOST+'/'}
+$('openTailscaleLive').onclick=()=>{
+ const ts=getTsHost()
+ if(ts){location.href='http://'+ts+'/';return}
+ $('tsForm').hidden=false
+ $('tsIpInput').focus()
+}
+$('editTsIp').onclick=()=>{
+ $('tsForm').hidden=!$('tsForm').hidden
+ if(!$('tsForm').hidden){
+  $('tsIpInput').value=getTsHost().replace(/:8766$/,'')
+  $('tsIpInput').focus()
+ }
+}
+$('autoOpenLive').onchange=()=>write('autoLive',$('autoOpenLive').checked)
+$('tsForm').onsubmit=e=>{
+ e.preventDefault()
+ const raw=$('tsIpInput').value.trim().replace(/^https?:\/\//i,'').replace(/\/.*$/,'')
+ const m=/^(100\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?::(\d{2,5}))?$/.exec(raw)
+ if(!m){toast('Hãy nhập đúng IP Tailscale dạng 100.x.y.z');return}
+ const host=`${m[1]}:${m[2]||'8766'}`
+ write('tsHost',host)
+ $('tsForm').hidden=true
+ renderLiveSheetState()
+ location.href='http://'+host+'/'
+}
 $('openImouApp').onclick=()=>{
  const ua=navigator.userAgent||''
  if(/Android/i.test(ua)){

@@ -11,7 +11,7 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <title>Nhà mình · Xem lại camera</title>
-<link rel="stylesheet" href="./viewer.css?v=pair3">
+<link rel="stylesheet" href="./viewer.css?v=pair4">
 <header><div class="row wrap">
   <div class="brand"><svg viewBox="0 0 36 36" width="34" height="34" fill="none"><path fill="#b39aff" d="M3 13Q3 10 6 8L15 2Q18 0 21 2L30 8Q33 10 33 13V28Q33 34 27 34H9Q3 34 3 28Z"/><circle fill="#1b1929" cx="18" cy="19" r="9"/><circle fill="#b39aff" cx="18" cy="19" r="4.7"/><circle fill="white" cx="21" cy="16" r="1.8"/></svg>Nhà mình</div>
   <nav class="mode-nav row" aria-label="Chế độ xem">
@@ -46,14 +46,23 @@
         <div class="screen">
           <video id="v" playsinline preload="metadata" aria-label="Video đang chọn"></video>
           <div id="liveSheet" class="gate" hidden>
-            <span class="live-pill"><i></i>XEM TRỰC TIẾP</span>
-            <h2>Mở Imou Life xem trực tiếp</h2>
-            <p>Trên 4G/5G từ xa, xem trực tiếp (kèm xoay camera và đàm thoại) dùng ứng dụng <b>Imou Life</b> chính chủ hoàn toàn miễn phí. Còn toàn bộ bản ghi 24/24 nằm ngay ở tab <b>Xem các bản ghi</b>.</p>
+            <span class="live-pill"><i></i>TRỰC TIẾP QUA REALME · 0 ĐỒNG</span>
+            <h2>Xem trực tiếp Camera Sân trước</h2>
+            <p id="liveDesc">Phát trực tiếp H.264 / 3K có âm thanh qua điện thoại Realme ở nhà (tự ngắt khi đóng trang, không tốn pin).</p>
             <div class="gate-actions row">
-              <button id="openImouApp" class="border primary-pill big-btn">Mở Imou Life ngay</button>
-              <button id="backToReplay" class="border big-btn">Quay lại bản ghi</button>
+              <button id="openTailscaleLive" class="border primary-pill big-btn">▶ Xem 4G/5G (Tailscale)</button>
+              <button id="openLanLive" class="border big-btn">▶ Xem Wi-Fi nhà</button>
             </div>
-            <p class="sub-note">Khi ở mạng Wi-Fi nhà trên máy tính, xem trực tiếp ngay trên web tại <code>http://127.0.0.1:8766/</code>.</p>
+            <form id="tsForm" class="paste-pair" hidden autocomplete="off">
+              <input id="tsIpInput" type="text" inputmode="decimal" placeholder="IP Tailscale Realme (ví dụ 100.x.y.z)">
+              <button type="submit" class="border primary-pill">Lưu &amp; Mở</button>
+            </form>
+            <label id="autoLiveWrap" class="auto-live-chk" hidden><input type="checkbox" id="autoOpenLive"> Lần sau bấm Trực tiếp là mở thẳng luôn</label>
+            <div class="gate-links row">
+              <button id="editTsIp" class="link-btn">Cài IP Tailscale 4G/5G</button>
+              <button id="openImouApp" class="link-btn">Mở Imou Life (xoay cam)</button>
+              <button id="backToReplay" class="link-btn">← Quay lại bản ghi</button>
+            </div>
           </div>
           <div id="gate" class="gate">
             <svg viewBox="0 0 36 36" width="54" height="54" fill="none"><path fill="#b39aff" d="M3 13Q3 10 6 8L15 2Q18 0 21 2L30 8Q33 10 33 13V28Q33 34 27 34H9Q3 34 3 28Z"/><circle fill="#1b1929" cx="18" cy="19" r="9"/><circle fill="#b39aff" cx="18" cy="19" r="4.7"/><circle fill="white" cx="21" cy="16" r="1.8"/></svg>
@@ -142,5 +151,5 @@
 
 <div id="toast" hidden role="status"></div>
 
-<script src="./app.js?v=pair3"></script>
+<script src="./app.js?v=pair4"></script>
 </html>
