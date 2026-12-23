@@ -34,7 +34,7 @@ let data=[],day=[],current=null,days=[],rate=1,listTab='hour',reverse=true,sourc
 let pendingSeek=null,prefetchingId='',seekDragging=false
 let accessToken='',tokenExpiresAt=0,tokenClient=null,loadAbort=null,folderIdCache='',lastSig=''
 let liveOrigin=read('liveOrigin',''),liveToken=read('liveToken',''),mergedHours=[]
-let liveQual='360p',liveFast=false,liveCtrl=null,liveChase=null,liveBlobUrl=null,liveUsingHls=false,hlsInst=null
+let liveQual='360p',liveFast=false,liveCtrl=null,liveChase=null,liveBlobUrl=null,liveUsingHls=false,hlsInst=null,liveRetries=0,liveRetryTimer=null
 const liveVid=$('liveVid'),liveImg=$('liveImg')
 const isApple=/iPhone|iPad|iPod/i.test(navigator.userAgent)||(!window.MediaSource&&liveVid.canPlayType('application/vnd.apple.mpegurl'))
 
@@ -78,6 +78,7 @@ function liveApiUrl(path,extra=''){
 }
 
 function stopLiveStream(notifyServer=true){
+ if(liveRetryTimer){clearTimeout(liveRetryTimer);liveRetryTimer=null}
  if(hlsInst){try{hlsInst.destroy()}catch{};hlsInst=null}
  if(liveCtrl){try{liveCtrl.abort()}catch{};liveCtrl=null}
  if(liveChase){clearInterval(liveChase);liveChase=null}
@@ -100,15 +101,42 @@ function findAvc(buf){
  return null
 }
 
+async function recoverLiveStream(reason=''){
+ if(!liveView)return
+ if(liveRetryTimer)return
+ liveRetries++
+ if(liveRetries>4){
+  $('liveState').hidden=false
+  $('liveState').textContent='Tạm mất kết nối camera. Bấm Tải lại hoặc ⚡ Siêu nhanh để thử lại.'
+  return
+ }
+ $('liveState').hidden=false
+ $('liveState').textContent=`Đang tự kết nối lại camera (${liveRetries}/4)…`
+ const oldOrigin=liveOrigin
+ liveOrigin=''
+ await discoverLiveOrigin()
+ if(liveOrigin)preconnectOrigin(liveOrigin)
+ if(!liveView)return
+ if(liveOrigin&&liveOrigin!==oldOrigin){
+  liveRetries=0
+  startLivePlayback()
+  return
+ }
+ liveRetryTimer=setTimeout(()=>{
+  liveRetryTimer=null
+  if(liveView)startLivePlayback()
+ },2500)
+}
+
 function startLiveMjpeg(){
  stopLiveStream(false)
  liveFast=true;liveUsingHls=false
  $('liveFast').classList.add('active')
  liveVid.hidden=true;liveImg.hidden=false
  $('liveState').hidden=false
- $('liveState').textContent='Đang mở luồng Siêu nhanh (8fps · không tiếng)…'
- liveImg.onload=()=>{$('liveState').hidden=true}
- liveImg.onerror=()=>{$('liveState').hidden=false;$('liveState').textContent='Mất kết nối luồng nhanh. Bấm Tải lại.'}
+ $('liveState').textContent='Đang mở luồng Siêu nhanh (12fps · không tiếng)…'
+ liveImg.onload=()=>{liveRetries=0;$('liveState').hidden=true}
+ liveImg.onerror=()=>{if(liveView)recoverLiveStream('mjpeg')}
  liveImg.src=liveApiUrl('/live.mjpeg','t='+Date.now())
 }
 
@@ -158,6 +186,8 @@ function startLiveHlsJs(){
    if(liveView){$('liveState').hidden=false;$('liveState').textContent='▶ Chạm vào đây để bắt đầu phát trực tiếp'}
   })
  })
+ let hlsNetErrs=0
+ hls.on(window.Hls.Events.FRAG_LOADED,()=>{hlsNetErrs=0;liveRetries=0})
  hls.on(window.Hls.Events.ERROR,(_,ev)=>{
   if(!ev.fatal||!liveView||hlsInst!==hls)return
   if(ev.type===window.Hls.ErrorTypes.MEDIA_ERROR){
@@ -165,7 +195,9 @@ function startLiveHlsJs(){
    return
   }
   if(ev.type===window.Hls.ErrorTypes.NETWORK_ERROR){
-   hls.startLoad()
+   hlsNetErrs++
+   if(hlsNetErrs<=1){hls.startLoad();return}
+   recoverLiveStream('hls-net')
    return
   }
   if(liveQual==='3k'){
@@ -174,7 +206,7 @@ function startLiveHlsJs(){
    toast('Thiết bị không giải mã được 3K HEVC, đã chuyển sang 360p mượt.')
    startLiveHlsJs()
   }else{
-   startLiveMse()
+   recoverLiveStream('hls-fatal')
   }
  })
 }
@@ -325,9 +357,9 @@ $('liveState').onclick=async()=>{
  if(liveFast){startLiveMjpeg();return}
  liveVid.play().then(()=>{$('liveState').hidden=true}).catch(()=>startLivePlayback())
 }
-liveVid.onplaying=liveVid.onloadeddata=()=>{if(liveView)$('liveState').hidden=true}
-liveVid.ontimeupdate=()=>{if(liveView&&(liveVid.readyState>=2||liveVid.currentTime>0))$('liveState').hidden=true}
-liveVid.onerror=()=>{if(liveView){$('liveState').hidden=false;$('liveState').textContent='Luồng chậm hoặc bị gián đoạn. Bấm ⚡ Siêu nhanh để xem ngay!'}}
+liveVid.onplaying=liveVid.onloadeddata=()=>{if(liveView){liveRetries=0;$('liveState').hidden=true}}
+liveVid.ontimeupdate=()=>{if(liveView&&(liveVid.readyState>=2||liveVid.currentTime>0)){liveRetries=0;$('liveState').hidden=true}}
+liveVid.onerror=()=>{if(liveView)recoverLiveStream('video')}
 
 $('liveSound').onclick=()=>{
  if(liveFast){liveFast=false;$('liveFast').classList.remove('active')}
@@ -348,6 +380,7 @@ $('liveFast').onclick=()=>{
  startLivePlayback()
 }
 $('liveReload').onclick=async()=>{
+ liveRetries=0
  liveOrigin=''
  await discoverLiveOrigin()
  startLivePlayback()
