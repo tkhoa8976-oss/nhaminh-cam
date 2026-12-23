@@ -375,18 +375,33 @@ async function toggleFullscreen(vidEl,allowNativeVid=true){
  }
  // 1. iPhone Safari native video fullscreen (when metadata ready & not MJPEG)
  if(isApple&&allowNativeVid&&vidEl&&typeof vidEl.webkitEnterFullscreen==='function'&&vidEl.readyState>=1){
-  try{vidEl.webkitEnterFullscreen();return}catch{}
- }
- // 2. Standard Fullscreen API + auto landscape lock on Android Chrome / Desktop
- const req=$('player').requestFullscreen||$('player').webkitRequestFullscreen
- if(req&&!isApple){
   try{
-   await req.call($('player'))
-   try{screen.orientation?.lock?.('landscape').catch(()=>{})}catch{}
-   return
+   vidEl.webkitEnterFullscreen()
+   await new Promise(r=>setTimeout(r,150))
+   if(vidEl.webkitDisplayingFullscreen)return
   }catch{}
  }
- // 3. Universal bulletproof CSS fullscreen fallback (iOS PWA, Zalo, WebViews, MJPEG)
+ // 2. Standard Fullscreen API + verify it ACTUALLY entered fullscreen (WebViews/Zalo often resolve silently without entering!)
+ const req=$('player').requestFullscreen||$('player').webkitRequestFullscreen
+ const isTouchMobile=window.matchMedia('(pointer: coarse)').matches||window.innerWidth<=820
+ if(req&&!isApple&&!isTouchMobile){
+  try{
+   await req.call($('player'))
+   await new Promise(r=>setTimeout(r,120))
+   if(document.fullscreenElement||document.webkitFullscreenElement)return
+  }catch{}
+ }
+ // 3. On mobile browsers/WebViews/iOS PWA/Zalo, use guaranteed full-bleed fullscreen + auto landscape lock + 1-tap Rotate button!
+ if(req&&!isApple&&isTouchMobile){
+  try{
+   await req.call($('player'))
+   await new Promise(r=>setTimeout(r,120))
+   if(document.fullscreenElement||document.webkitFullscreenElement){
+    try{screen.orientation?.lock?.('landscape').catch(()=>{})}catch{}
+    return
+   }
+  }catch{}
+ }
  enterPseudoFull()
 }
 document.addEventListener('fullscreenchange',()=>{
