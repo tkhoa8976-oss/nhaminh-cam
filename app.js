@@ -358,54 +358,60 @@ function exitPseudoFull(){
  document.body.classList.remove('is-full')
  $('fsTopBar').hidden=true
  $('fsRotate').textContent='↻ Xoay ngang'
+ if(document.fullscreenElement||document.webkitFullscreenElement){
+  try{(document.exitFullscreen?document.exitFullscreen():document.webkitExitFullscreen())?.catch?.(()=>{})}catch{}
+ }
  try{screen.orientation?.unlock?.()}catch{}
 }
 function enterPseudoFull(){
  $('player').classList.add('pseudo-full')
  document.body.classList.add('is-full')
  $('fsTopBar').hidden=false
- try{screen.orientation?.lock?.('landscape').catch(()=>{})}catch{}
 }
 async function toggleFullscreen(vidEl,allowNativeVid=true){
  if(isPseudoFull()){exitPseudoFull();return}
  if(document.fullscreenElement||document.webkitFullscreenElement){
-  try{await (document.exitFullscreen?document.exitFullscreen():document.webkitExitFullscreen())}catch{}
+  try{await Promise.race([Promise.resolve(document.exitFullscreen?document.exitFullscreen():document.webkitExitFullscreen()),new Promise(r=>setTimeout(r,250))])}catch{}
   try{screen.orientation?.unlock?.()}catch{}
   return
  }
- // 1. iPhone Safari native video fullscreen (when metadata ready & not MJPEG)
+ const req=$('player').requestFullscreen||$('player').webkitRequestFullscreen
+ const isTouchMobile=window.matchMedia('(pointer: coarse)').matches||window.innerWidth<=820
+ // 1. iPhone Safari native video fullscreen (with short timeout fallback to pseudo-full)
  if(isApple&&allowNativeVid&&vidEl&&typeof vidEl.webkitEnterFullscreen==='function'&&vidEl.readyState>=1){
   try{
    vidEl.webkitEnterFullscreen()
-   await new Promise(r=>setTimeout(r,150))
+   await new Promise(r=>setTimeout(r,180))
    if(vidEl.webkitDisplayingFullscreen)return
   }catch{}
  }
- // 2. Standard Fullscreen API + verify it ACTUALLY entered fullscreen (WebViews/Zalo often resolve silently without entering!)
- const req=$('player').requestFullscreen||$('player').webkitRequestFullscreen
- const isTouchMobile=window.matchMedia('(pointer: coarse)').matches||window.innerWidth<=820
- if(req&&!isApple&&!isTouchMobile){
-  try{
-   await req.call($('player'))
-   await new Promise(r=>setTimeout(r,120))
-   if(document.fullscreenElement||document.webkitFullscreenElement)return
-  }catch{}
+ // 2. Mobile phones / WebViews / Zalo / PWA: ALWAYS enter instant 0ms full-bleed fullscreen with Rotate & Exit controls,
+ // and optionally request native status-bar hiding + landscape lock non-blockingly!
+ if(isTouchMobile){
+  enterPseudoFull()
+  if(req&&!isApple){
+   try{
+    Promise.resolve(req.call($('player'))).then(()=>{
+     try{screen.orientation?.lock?.('landscape').catch(()=>{})}catch{}
+    }).catch(()=>{})
+   }catch{}
+  }
+  return
  }
- // 3. On mobile browsers/WebViews/iOS PWA/Zalo, use guaranteed full-bleed fullscreen + auto landscape lock + 1-tap Rotate button!
- if(req&&!isApple&&isTouchMobile){
+ // 3. Desktop PC: try native fullscreen with 250ms timeout, fallback cleanly to pseudo-full
+ if(req){
   try{
-   await req.call($('player'))
-   await new Promise(r=>setTimeout(r,120))
-   if(document.fullscreenElement||document.webkitFullscreenElement){
-    try{screen.orientation?.lock?.('landscape').catch(()=>{})}catch{}
-    return
-   }
+   await Promise.race([Promise.resolve(req.call($('player'))),new Promise(r=>setTimeout(r,250))])
+   if(document.fullscreenElement||document.webkitFullscreenElement)return
   }catch{}
  }
  enterPseudoFull()
 }
 document.addEventListener('fullscreenchange',()=>{
- if(!document.fullscreenElement){try{screen.orientation?.unlock?.()}catch{}}
+ if(!document.fullscreenElement){
+  try{screen.orientation?.unlock?.()}catch{}
+  if(isPseudoFull()&&!window.matchMedia('(pointer: coarse)').matches&&window.innerWidth>820)exitPseudoFull()
+ }
 })
 $('fsExit').onclick=exitPseudoFull
 $('fsRotate').onclick=()=>{
