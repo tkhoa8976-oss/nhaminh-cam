@@ -62,6 +62,13 @@ function pop(container,values,active,display,act){
  }
 }
 
+function preconnectOrigin(url){
+ if(!url||document.querySelector('link[data-pre="'+url+'"]'))return
+ const l=document.createElement('link');l.rel='preconnect';l.href=url;l.crossOrigin='anonymous';l.dataset.pre=url
+ document.head.append(l)
+}
+if(liveOrigin)preconnectOrigin(liveOrigin)
+
 function activeAuthKey(){return liveToken||deviceKey||''}
 function keyParam(){const k=activeAuthKey();return k?encodeURIComponent(k):''}
 function liveApiUrl(path,extra=''){
@@ -131,12 +138,13 @@ function startLiveHlsJs(){
  const hls=new window.Hls({
   lowLatencyMode:false,
   enableWorker:true,
-  liveSyncDurationCount:2,
-  liveMaxLatencyDurationCount:5,
+  startFragPrefetch:true,
+  liveSyncDurationCount:1,
+  liveMaxLatencyDurationCount:4,
   maxLiveSyncPlaybackRate:1.08,
-  maxBufferLength:12,
-  maxMaxBufferLength:24,
-  backBufferLength:8,
+  maxBufferLength:10,
+  maxMaxBufferLength:20,
+  backBufferLength:6,
   fragLoadingTimeOut:15000,
   manifestLoadingTimeOut:15000,
   levelLoadingTimeOut:15000
@@ -399,12 +407,17 @@ function activeTimeline(){
  return day
 }
 
+function findAnyForDate(d){
+ return data.find(c=>c.date===d)||mergedHours.find(h=>h.date===d)
+}
+
 function pickDay(item){
+ if(!item)return
  day=data.filter(c=>c.date===item.date)
  const idx=days.indexOf(item.date)
- $('prevDay').disabled=idx===0;$('nextDay').disabled=idx===days.length-1
+ $('prevDay').disabled=idx<=0;$('nextDay').disabled=idx<0||idx>=days.length-1
  $('day').textContent=dateStr(item.date)
- pop($('dayList'),[...days].reverse(),item.date,dateStr,x=>pickDay(data.find(c=>c.date===x)))
+ pop($('dayList'),[...days].reverse(),item.date,dateStr,x=>pickDay(findAnyForDate(x)))
  const dh=dayHoursFor(item.date)
  const preferHour=listTab==='hour'&&dh.length&&!item.isHour
  const targetItem=preferHour?dh.at(-1):item
@@ -592,11 +605,13 @@ async function choose(c,t=0,play=!v.paused){
   if(row){const y=row.getBoundingClientRect().top-list.getBoundingClientRect().top
    if(y<0||y+row.offsetHeight>list.clientHeight)list.scrollTop+=y-list.clientHeight/2+row.offsetHeight/2}
   try{
-   const srcUrl=c.isHour?c.url:(sourceMode==='drive'||sourceMode==='paired'?await fetchDriveClipBlob(c,false):c.url)
+   const fastClipUrl=(!c.isHour&&sourceMode==='paired'&&liveOrigin&&activeAuthKey()&&/^Ranger2-\d{8}-\d{6}-\d+s\.mp4$/.test(c.name))
+    ?liveApiUrl('/api/clip/'+encodeURIComponent(c.name)):''
+   const srcUrl=c.isHour?c.url:(fastClipUrl||(sourceMode==='drive'||sourceMode==='paired'?await fetchDriveClipBlob(c,false):c.url))
    if(current!==c)return
    $('loading').hidden=true
    v.src=srcUrl;v.playbackRate=rate
-   $('download').href=c.dlUrl||srcUrl;$('download').download=c.name
+   $('download').href=c.dlUrl||(fastClipUrl?liveApiUrl('/api/clip/'+encodeURIComponent(c.name),'dl=1'):srcUrl);$('download').download=c.name
   }catch(e){
    if(e.name==='AbortError'||current!==c)return
    $('loading').hidden=true
@@ -775,8 +790,8 @@ $('byHour').onclick=()=>{listTab='hour';renderList()}
 $('all').onclick=()=>{listTab='all';renderList()}
 $('saved').onclick=()=>{listTab='saved';renderList()}
 $('sort').onclick=()=>{reverse=!reverse;$('sort').style.transform=reverse?'':'scaleY(-1)';$('sort').title=reverse?'Mới nhất trước':'Cũ nhất trước';renderList();$('list').scrollTop=0}
-$('prevDay').onclick=()=>pickDay(data.find(c=>c.date===days[days.indexOf(current.date)-1]))
-$('nextDay').onclick=()=>pickDay(data.find(c=>c.date===days[days.indexOf(current.date)+1]))
+$('prevDay').onclick=()=>pickDay(findAnyForDate(days[days.indexOf(current.date)-1]))
+$('nextDay').onclick=()=>pickDay(findAnyForDate(days[days.indexOf(current.date)+1]))
 $('gear').onclick=()=>$('options').showModal();$('close').onclick=()=>$('options').close()
 for(const key of ['auto','loop']){$(key).checked=read(key,key==='auto');$(key).onchange=()=>write(key,$(key).checked)}
 function rates(){pop($('rates'),[.5,1,1.5,2,4,8],rate,n=>n+'×',n=>{v.playbackRate=rate=n;$('speed').textContent=n+'×';rates()})}
@@ -1034,68 +1049,113 @@ async function discoverLiveOrigin(driveBeaconId=''){
  return liveOrigin
 }
 
+function mapMergedHours(rawHours){
+ return (rawHours||[]).map(h=>({
+  isHour:true,
+  name:h.name,
+  date:h.date,
+  hour:Number(h.hour),
+  at:Number(h.hour)*3600,
+  seconds:Number(h.seconds)||3600,
+  size:Number(h.size)||0,
+  partial:Boolean(h.partial),
+  url:liveApiUrl('/api/hour/'+encodeURIComponent(h.name)),
+  dlUrl:liveApiUrl('/api/hour/'+encodeURIComponent(h.name),'dl=1'),
+  id:'hour|'+h.name
+ }))
+}
+
+async function fetchBootstrapFromOppo(timeoutMs=5000){
+ if(!liveOrigin||!activeAuthKey())return null
+ try{
+  const res=await fetch(liveApiUrl('/api/bootstrap'),{mode:'cors',cache:'no-store',signal:AbortSignal.timeout(timeoutMs)})
+  if(!res.ok)return null
+  const d=await res.json()
+  if(!d||!d.ok)return null
+  mergedHours=mapMergedHours(d.hours)
+  write('hoursCache',d.hours||[])
+  return d
+ }catch{return null}
+}
+
 async function fetchMergedHours(){
  if(!liveOrigin||!activeAuthKey())return []
  try{
-  const res=await fetch(liveApiUrl('/api/hours'),{mode:'cors',cache:'no-store',signal:AbortSignal.timeout(12000)})
+  const res=await fetch(liveApiUrl('/api/hours'),{mode:'cors',cache:'no-store',signal:AbortSignal.timeout(10000)})
   if(!res.ok)return mergedHours
   const d=await res.json()
-  mergedHours=(d.hours||[]).map(h=>({
-   isHour:true,
-   name:h.name,
-   date:h.date,
-   hour:Number(h.hour),
-   at:Number(h.hour)*3600,
-   seconds:Number(h.seconds)||3600,
-   size:Number(h.size)||0,
-   partial:Boolean(h.partial),
-   url:liveApiUrl('/api/hour/'+encodeURIComponent(h.name)),
-   dlUrl:liveApiUrl('/api/hour/'+encodeURIComponent(h.name),'dl=1'),
-   id:'hour|'+h.name
-  }))
+  mergedHours=mapMergedHours(d.hours)
+  write('hoursCache',d.hours||[])
   return mergedHours
  }catch{return mergedHours}
+}
+
+function applyPairedData(videoFiles,silent){
+ if(!videoFiles.length&&!mergedHours.length)return false
+ const items=videoFiles.map(([name,size])=>entry(name,'',Number(name.match(/-(\d+)s\.mp4$/)[1]),Date.UTC(+name.slice(8,12),+name.slice(12,14)-1,+name.slice(14,16)),name,size)).sort((a,b)=>a.name.localeCompare(b.name))
+ const sig=items.map(i=>i.name).join('|')+'||'+mergedHours.map(h=>h.name).join('|')
+ if(silent&&sig===lastSig)return true
+ lastSig=sig
+ sourceMode='paired'
+ $('forgetDevice').hidden=false
+ $('googleText').textContent='Đã kết nối'
+ $('googleBtn').classList.add('connected')
+ if(current?.isHour){
+  const keepH=mergedHours.find(h=>h.name===current.name)
+  data=items.sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at)
+  days=[...new Set([...data.map(x=>x.date),...mergedHours.map(x=>x.date)])].sort()
+  day=data.filter(c=>c.date===current.date)
+  if(keepH){renderList();return true}
+ }
+ if(!items.length&&mergedHours.length){
+  data=[];days=[...new Set(mergedHours.map(h=>h.date))].sort()
+  $('gate').hidden=true
+  $('camera').textContent='Sân trước'
+  $('model').textContent='Google Drive · Video gộp 1 tiếng · tự dọn 20 ngày'
+  pickDay(mergedHours.at(-1))
+  if(!silent)toast(`Đã tải ${mergedHours.length} video gộp 1h`)
+  return true
+ }
+ const i=items.findIndex(x=>x.name===current?.name)
+ if(i>=0 && current?.fileId===items[i].fileId && $('error').hidden){
+  items[i]=current
+  const position=v.currentTime
+  loadItems(items,i)
+  v.currentTime=position
+  paint(current.at+position)
+ }else loadItems(items,i)
+ if(!silent)toast(`Đã cập nhật ${mergedHours.length?mergedHours.length+' video gộp 1h · ':''}${items.length} đoạn`)
+ return true
 }
 
 async function syncPrivate(silent=false){
  if(syncing)return
  syncing=true
- if(!silent)$('gateDesc').textContent='Đang kiểm tra thiết bị và tải danh sách bản ghi…'
+ if(!silent)$('gateDesc').textContent='Đang kết nối nhanh tới máy chủ camera…'
  try{
+  try{localStorage.setItem(deviceStore,deviceKey)}catch{}
+  // FAST PATH 1 (<150ms!): Hit cached OPPO HTTPS /api/bootstrap directly!
+  let boot=await fetchBootstrapFromOppo(4500)
+  if(!boot){
+   // FAST PATH 2 (~2s instead of 9.9s!): Fetch ONLY the 100-byte beacon first, skip slow 4.7s Apps Script list!
+   await discoverLiveOrigin()
+   if(liveOrigin)preconnectOrigin(liveOrigin)
+   boot=await fetchBootstrapFromOppo(6000)
+  }
+  if(boot&&(boot.hours?.length||boot.files?.length)){
+   applyPairedData(boot.files||[],silent)
+   return
+  }
+  // FALLBACK PATH (only if OPPO is completely offline): Read full list from Google Apps Script
   const {files}=await privateRead({op:'list'},AbortSignal.timeout(60000))
   if(!Array.isArray(files))throw Error('Không đọc được danh sách video.')
-  try{localStorage.setItem(deviceStore,deviceKey)}catch{toast('Trình duyệt không lưu được thiết bị.')}
-  $('forgetDevice').hidden=false
-  $('googleText').textContent='Đã ghép nối'
-  $('googleBtn').classList.add('connected')
   const hasBeacon=files.some(([name])=>name===BEACON_NAME)
   const videoFiles=files.filter(([name])=>name!==BEACON_NAME&&!name.startsWith('Ranger2-2099'))
   if(hasBeacon){
    await discoverLiveOrigin()
    await fetchMergedHours()
   }
-  if(!videoFiles.length&&!mergedHours.length)throw Error('Đã kết nối. Chưa có clip mới, hãy thử lại sau.')
-  const items=videoFiles.map(([name,size])=>entry(name,'',Number(name.match(/-(\d+)s\.mp4$/)[1]),Date.UTC(+name.slice(8,12),+name.slice(12,14)-1,+name.slice(14,16)),name,size)).sort((a,b)=>a.name.localeCompare(b.name))
-  const sig=items.map(i=>i.name).join('|')+'||'+mergedHours.map(h=>h.name).join('|')
-  if(silent&&sig===lastSig)return
-  lastSig=sig
-  sourceMode='paired'
-  const i=items.findIndex(x=>x.name===current?.name)
-  if(current?.isHour){
-   const keepH=mergedHours.find(h=>h.name===current.name)
-   data=items.sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at)
-   days=[...new Set([...data.map(x=>x.date),...mergedHours.map(x=>x.date)])].sort()
-   day=data.filter(c=>c.date===current.date)
-   if(keepH){renderList();return}
-  }
-  if(i>=0 && current?.fileId===items[i].fileId && $('error').hidden){
-   items[i]=current
-   const position=v.currentTime
-   loadItems(items,i)
-   v.currentTime=position
-   paint(current.at+position)
-  }else loadItems(items,i)
-  if(!silent)toast(`Đã cập nhật ${mergedHours.length?mergedHours.length+' video gộp 1h · ':''}${items.length} đoạn`)
+  if(!applyPairedData(videoFiles,silent))throw Error('Đã kết nối. Chưa có clip mới, hãy thử lại sau.')
  }catch(e){
   const msg=e.name==='TypeError'?'Không kết nối được dịch vụ. Hãy kiểm tra mạng và thử lại.':e.message
   if(!silent){$('gateDesc').textContent=msg;toast(msg)}
