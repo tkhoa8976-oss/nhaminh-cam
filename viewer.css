@@ -55,10 +55,18 @@ video{width:100%;height:100%;position:absolute;object-fit:contain;inset:0}
 #speed{background:#2c2f39;border-radius:7px;min-width:48px;height:29px;font-size:14px}
 #rates{top:auto;bottom:calc(100% + 12px);left:0;right:auto}
 #player:fullscreen{display:flex;flex-direction:column;border:0;border-radius:0;background:black}
-#player:fullscreen .screen{aspect-ratio:auto;flex:1}
+#player:fullscreen .screen{aspect-ratio:auto;flex:1;min-height:0;border-radius:0}
+body.is-full{overflow:hidden}
+#player.pseudo-full{position:fixed;inset:0;width:100vw;height:100dvh;z-index:9999;border:0;border-radius:0;background:#000;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+#player.pseudo-full.rot90{inset:auto;top:50%;left:50%;width:100dvh;height:100vw;transform:translate(-50%,-50%) rotate(90deg);padding:0}
+#player.pseudo-full .screen{aspect-ratio:auto;flex:1;min-height:0;border-radius:0}
+.fs-top{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:12px;z-index:10;display:flex;gap:8px;align-items:center}
+#player.pseudo-full.rot90 .fs-top{top:12px;right:12px}
+.fs-top .sm{height:34px;padding:0 12px;font-size:13px;background:#15161bd9;backdrop-filter:blur(6px)}
+.fs-top .primary-pill{background:var(--violet);color:#171321}
 .timeline{margin-top:16px;padding:16px 22px 14px}
-.scale{margin-left:auto;gap:4px}.scale .icon{background:#272933;width:29px;height:29px;border-radius:7px}.scale svg{width:16px}
-#span{font-size:13px;color:#c3c5d0;min-width:64px}
+.scale{margin-left:auto;gap:6px}.scale .icon{background:#272933;width:32px;height:32px;border-radius:8px}.scale svg{width:17px}
+#span{font-size:13px;color:#d6ccff;background:#272438;border-radius:8px;padding:0 10px;height:32px;min-width:68px}
 #track{position:relative;height:98px;margin:2px 4px 0;touch-action:none;cursor:pointer;user-select:none;-webkit-user-select:none}
 .strip,#bars{position:absolute;top:40px;height:28px;width:100%;border-radius:7px;background:#2b2d39;overflow:hidden}
 #bars div{position:absolute;top:0;bottom:0;background:#706098;border-radius:5px;border-right:2px solid var(--panel)}

@@ -352,13 +352,52 @@ $('liveReload').onclick=async()=>{
  await discoverLiveOrigin()
  startLivePlayback()
 }
-$('liveFull').onclick=async()=>{
- try{
-  if(document.fullscreenElement)await document.exitFullscreen()
-  else if(!liveFast&&liveVid.webkitEnterFullscreen)liveVid.webkitEnterFullscreen()
-  else await $('player').requestFullscreen()
- }catch{toast('Thiết bị không hỗ trợ toàn màn hình')}
+function isPseudoFull(){return $('player').classList.contains('pseudo-full')}
+function exitPseudoFull(){
+ $('player').classList.remove('pseudo-full','rot90')
+ document.body.classList.remove('is-full')
+ $('fsTopBar').hidden=true
+ $('fsRotate').textContent='↻ Xoay ngang'
+ try{screen.orientation?.unlock?.()}catch{}
 }
+function enterPseudoFull(){
+ $('player').classList.add('pseudo-full')
+ document.body.classList.add('is-full')
+ $('fsTopBar').hidden=false
+ try{screen.orientation?.lock?.('landscape').catch(()=>{})}catch{}
+}
+async function toggleFullscreen(vidEl,allowNativeVid=true){
+ if(isPseudoFull()){exitPseudoFull();return}
+ if(document.fullscreenElement||document.webkitFullscreenElement){
+  try{await (document.exitFullscreen?document.exitFullscreen():document.webkitExitFullscreen())}catch{}
+  try{screen.orientation?.unlock?.()}catch{}
+  return
+ }
+ // 1. iPhone Safari native video fullscreen (when metadata ready & not MJPEG)
+ if(isApple&&allowNativeVid&&vidEl&&typeof vidEl.webkitEnterFullscreen==='function'&&vidEl.readyState>=1){
+  try{vidEl.webkitEnterFullscreen();return}catch{}
+ }
+ // 2. Standard Fullscreen API + auto landscape lock on Android Chrome / Desktop
+ const req=$('player').requestFullscreen||$('player').webkitRequestFullscreen
+ if(req&&!isApple){
+  try{
+   await req.call($('player'))
+   try{screen.orientation?.lock?.('landscape').catch(()=>{})}catch{}
+   return
+  }catch{}
+ }
+ // 3. Universal bulletproof CSS fullscreen fallback (iOS PWA, Zalo, WebViews, MJPEG)
+ enterPseudoFull()
+}
+document.addEventListener('fullscreenchange',()=>{
+ if(!document.fullscreenElement){try{screen.orientation?.unlock?.()}catch{}}
+})
+$('fsExit').onclick=exitPseudoFull
+$('fsRotate').onclick=()=>{
+ const on=$('player').classList.toggle('rot90')
+ $('fsRotate').textContent=on?'↻ Xoay dọc':'↻ Xoay ngang'
+}
+$('liveFull').onclick=()=>toggleFullscreen(liveVid,!liveFast)
 document.addEventListener('visibilitychange',()=>{
  if(!liveView)return
  if(document.hidden)stopLiveStream(true)
@@ -627,13 +666,23 @@ async function choose(c,t=0,play=!v.paused){
  paint(c.at+targetSec)
 }
 
-function layout(now){
+function formatSpan(sec){
+ const full=Math.max(1,end-start)
+ if(sec>=full-2)return 'Cả ngày'
+ if(sec>=3600)return +(sec/3600).toFixed(sec%3600?1:0)+' giờ'
+ if(sec>=60)return Math.round(sec/60)+' phút'
+ return Math.max(1,Math.round(sec))+' giây'
+}
+
+function layout(now,anchorFrac=0.5){
  const tl=activeTimeline()
  if(!tl.length)return
  const track=$('track')
- width=Math.max(1,(end-start)/zoom);origin=clamp(now-width/2,start,Math.max(start,end-width))
- $('span').textContent=width>=60?+(width/60).toFixed(1)+' phút':Math.max(1,Math.round(width))+' giây'
- $('less').disabled=zoom===1;$('more').disabled=width<=15
+ const full=Math.max(1,end-start)
+ width=clamp(full/zoom,Math.min(60,full),full)
+ origin=clamp(now-width*anchorFrac,start,Math.max(start,end-width))
+ $('span').textContent=formatSpan(width)
+ $('less').disabled=zoom<=1.01;$('more').disabled=width<=65
  let bars='',ticks=''
  for(const c of tl){
   const x=100*(c.at-origin)/width,w=100*c.seconds/width
@@ -689,37 +738,108 @@ function skip(delta){
  while(t>=tl[idx].seconds&&idx<tl.length-1)t-=tl[idx++].seconds
  choose(tl[idx],clamp(t,0,tl[idx].seconds))
 }
-function resize(z){if(!current)return;zoom=z;layout(current.at+v.currentTime);paint()}
+function resize(z,anchorNow,anchorFrac=0.5){
+ if(!current)return
+ const full=Math.max(1,end-start)
+ const maxZ=Math.max(1,full/60)
+ zoom=clamp(z,1,maxZ)
+ const ref=anchorNow!==undefined?anchorNow:(current.at+v.currentTime)
+ layout(ref,anchorFrac)
+ paint(undefined,false)
+}
 
-$('more').onclick=()=>resize(zoom*2);$('less').onclick=()=>resize(Math.max(1,zoom/2));$('span').onclick=()=>resize(1)
+function stepZoom(dir){
+ if(!current)return
+ const full=Math.max(1,end-start)
+ const presets=[full,10800,3600,900,300,60].filter((v,i,a)=>v<=full&&a.indexOf(v)===i)
+ let curW=width
+ let targetW=curW
+ if(dir>0){
+  targetW=presets.find(p=>p<curW*0.85)||presets.at(-1)
+ }else{
+  const wider=[...presets].reverse().find(p=>p>curW*1.15)
+  targetW=wider||full
+ }
+ resize(full/Math.max(60,targetW))
+}
+
+$('more').onclick=()=>stepZoom(1)
+$('less').onclick=()=>stepZoom(-1)
+$('span').onclick=()=>{
+ if(!current)return
+ const full=Math.max(1,end-start)
+ if(zoom>1.05)resize(1)
+ else if(full>3900)resize(full/3600)
+}
 const track=$('track')
 function trackNowFromEvent(e){
  const box=track.getBoundingClientRect()
  return origin+width*clamp((e.clientX-box.left)/box.width,0,1)
 }
+// PC Mouse Wheel Zoom anchored directly under mouse cursor!
+track.addEventListener('wheel',e=>{
+ if(!activeTimeline().length)return
+ e.preventDefault()
+ const box=track.getBoundingClientRect()
+ const frac=clamp((e.clientX-box.left)/box.width,0,1)
+ const anchorNow=origin+width*frac
+ const factor=e.deltaY<0?1.35:(1/1.35)
+ resize(zoom*factor,anchorNow,frac)
+},{passive:false})
+
+// Mobile 2-finger pinch-to-zoom + 1-finger smooth scrub on Timeline!
+const activePts=new Map()
+let pinch=null
 track.onpointerdown=e=>{
  if(!activeTimeline().length)return
  e.preventDefault()
- const now=trackNowFromEvent(e)
- drag={playing:!v.paused,targetNow:now}
- v.pause()
  try{track.setPointerCapture(e.pointerId)}catch{}
- paint(now,true)
+ activePts.set(e.pointerId,{x:e.clientX,y:e.clientY})
+ if(activePts.size===2){
+  // Switch cleanly from single-finger drag to 2-finger pinch zoom
+  if(drag){drag=null}
+  const [a,b]=[...activePts.values()]
+  const dist=Math.max(12,Math.hypot(a.x-b.x,a.y-b.y))
+  const box=track.getBoundingClientRect()
+  const midFrac=clamp(((a.x+b.x)/2-box.left)/box.width,0,1)
+  pinch={startDist:dist,startZoom:zoom,anchorNow:origin+width*midFrac,midFrac}
+  return
+ }
+ if(activePts.size===1&&!pinch){
+  const now=trackNowFromEvent(e)
+  drag={playing:!v.paused,targetNow:now}
+  v.pause()
+  paint(now,true)
+ }
 }
 track.onpointermove=e=>{
- if(!drag)return
- drag.targetNow=trackNowFromEvent(e)
- paint(drag.targetNow,true)
+ if(!activePts.has(e.pointerId))return
+ activePts.set(e.pointerId,{x:e.clientX,y:e.clientY})
+ if(pinch&&activePts.size>=2){
+  const [a,b]=[...activePts.values()]
+  const dist=Math.max(12,Math.hypot(a.x-b.x,a.y-b.y))
+  const box=track.getBoundingClientRect()
+  const midFrac=clamp(((a.x+b.x)/2-box.left)/box.width,0,1)
+  resize(pinch.startZoom*(dist/pinch.startDist),pinch.anchorNow,midFrac)
+  return
+ }
+ if(drag&&!pinch){
+  drag.targetNow=trackNowFromEvent(e)
+  paint(drag.targetNow,true)
+ }
 }
-function finishTrackDrag(){
- if(!drag)return
- const {playing,targetNow}=drag
- drag=null
- jump(targetNow,playing)
+function finishTrackPointer(e){
+ activePts.delete(e.pointerId)
+ if(activePts.size<2)pinch=null
+ if(activePts.size===0&&drag){
+  const {playing,targetNow}=drag
+  drag=null
+  jump(targetNow,playing)
+ }
 }
-track.onpointerup=finishTrackDrag
-track.onpointercancel=finishTrackDrag
-track.onlostpointercapture=finishTrackDrag
+track.onpointerup=finishTrackPointer
+track.onpointercancel=finishTrackPointer
+track.onlostpointercapture=finishTrackPointer
 
 const seekEl=$('seek')
 function beginSeekDrag(){
@@ -755,7 +875,41 @@ v.onclick=()=>{if(!current)return;$('play').click();icon($('feedback'),v.paused?
 v.ondblclick=()=>$('full').click()
 v.onplay=v.onpause=state
 v.ontimeupdate=()=>{schedulePaint();maybePrefetchNext()}
-v.onerror=()=>{if(current)$('error').hidden=false}
+let retryPlaybackId=''
+v.onerror=async()=>{
+ if(!current)return
+ const cid=current.id
+ if(retryPlaybackId!==cid){
+  retryPlaybackId=cid
+  if(current.isHour){
+   $('loading').hidden=false;$('loading').textContent='Đang tự cập nhật lại kết nối máy chủ…'
+   const oldOrigin=liveOrigin
+   liveOrigin=''
+   await discoverLiveOrigin()
+   if(liveOrigin&&liveOrigin!==oldOrigin&&current?.id===cid){
+    current.url=liveApiUrl('/api/hour/'+encodeURIComponent(current.name))
+    current.dlUrl=liveApiUrl('/api/hour/'+encodeURIComponent(current.name),'dl=1')
+    v.src=current.url;v.load();v.play().catch(()=>{})
+    $('loading').hidden=true
+    return
+   }
+   $('loading').hidden=true
+  }else if(sourceMode==='paired'&&v.src.includes('/api/clip/')){
+   try{
+    $('loading').hidden=false;$('loading').textContent='Đang tải dự phòng trực tiếp từ Google Drive…'
+    const blobUrl=await fetchDriveClipBlob(current,false)
+    if(current?.id===cid){
+     $('loading').hidden=true
+     v.src=blobUrl;v.load();v.play().catch(()=>{})
+     return
+    }
+   }catch{}
+   $('loading').hidden=true
+  }
+ }
+ $('error').hidden=false
+ $('error').textContent=current.isHour?'Máy chủ video 1 tiếng đang khởi động lại. Hãy thử lại sau vài giây hoặc xem ở tab Từng đoạn.':'Trình duyệt không phát được tệp này. Hãy thử bấm Làm mới hoặc tải xuống.'
+}
 v.onended=()=>{
  if(!current)return
  const tl=activeTimeline()
@@ -785,7 +939,7 @@ $('sound').onclick=()=>{v.muted=!v.muted;icon($('sound'),v.muted?'mute':'volume'
 $('prev').onclick=()=>{const tl=activeTimeline();choose(tl[tl.indexOf(current)-1],0,true)}
 $('next').onclick=()=>{const tl=activeTimeline();choose(tl[tl.indexOf(current)+1],0,true)}
 $('back').onclick=()=>skip(-10);$('ahead').onclick=()=>skip(10)
-$('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if($('player').requestFullscreen)await $('player').requestFullscreen();else v.webkitEnterFullscreen()}catch{toast('Thiết bị không hỗ trợ toàn màn hình')}}
+$('full').onclick=()=>toggleFullscreen(v,true)
 $('byHour').onclick=()=>{listTab='hour';renderList()}
 $('all').onclick=()=>{listTab='all';renderList()}
 $('saved').onclick=()=>{listTab='saved';renderList()}
@@ -799,7 +953,7 @@ rates()
 document.addEventListener('click',e=>{for(const [btn,menu] of [['calendar','dayList'],['speed','rates']]){$(menu).hidden=$(btn).contains(e.target)?!$(menu).hidden:true}})
 document.onkeydown=e=>{
  if($('options').open||$('setupBox').open||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return
- if(e.key==='Escape')$('dayList').hidden=$('rates').hidden=true
+ if(e.key==='Escape'){$('dayList').hidden=$('rates').hidden=true;if(isPseudoFull())exitPseudoFull()}
  if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();$('play').click()}
  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();skip(e.key==='ArrowLeft'?-10:10)}
  if(e.key.toLowerCase()==='f'&&!e.ctrlKey&&!e.metaKey)$('full').click()
